@@ -436,10 +436,16 @@ qboolean VK_Frame_Acquire( int slot )
 		return qtrue;
 	}
 
+	if ( r_swapInterval && r_swapInterval->modified ) {
+		r_swapInterval->modified = qfalse;
+		vk.swapchainRebuildDue = qtrue;
+	}
+
 	/* The rebuild a present's SUBOPTIMAL asked for, taken once, before this
 	   frame has an image: no swapchain is torn down under a frame that was
 	   already handed to the presentation engine. */
 	if ( vk.swapchainRebuildDue && vk.swapchain != VK_NULL_HANDLE ) {
+		vk.swapchainRebuildDue = qfalse;
 		if ( VK_Swapchain_Recreate( (int)vk.swapchainExtent.width, (int)vk.swapchainExtent.height ) ) {
 			VK_Target_Recreate();
 		}

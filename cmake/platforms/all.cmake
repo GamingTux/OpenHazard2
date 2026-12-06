@@ -1,6 +1,7 @@
 include(platforms/emscripten)
-include(platforms/linux)
 include(platforms/unix)
+include(platforms/linux)
+include(platforms/macos)
 include(platforms/windows)
 
 if(DEBUG_MEMORY)

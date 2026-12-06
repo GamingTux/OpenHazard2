@@ -732,7 +732,7 @@ static void SettingsBaselineRecord(const char *cvar)
 /* The write retail left to the Apply button.  A row calls this on every write it
    makes, so the restart it owes waits for the writes to stop: a slider drags at frame
    rate, and the renderer comes down once, SETTLE_MSEC after the last one. */
-#define SET_AUTOAPPLY_SETTLE_MSEC 400
+#define SET_AUTOAPPLY_SETTLE_MSEC 900
 
 static int s_settingsRestartPending;
 static int s_settingsRestartAt;
@@ -786,6 +786,7 @@ typedef struct {
 } vidMenuRow_t;
 
 static const vidMenuRow_t s_videoModeRows[] = {
+    { -2, "Desktop Native" },
     { 3,  "640 x 480" },
     { 4,  "800 x 600" },
     { 6,  "1024 x 768" },
@@ -796,6 +797,8 @@ static const vidMenuRow_t s_videoModeRows[] = {
     { 9,  "1600 x 1200" },
     { 14, "1920 x 1080 (wide)" },
     { 10, "2048 x 1536" },
+    { 15, "2560 x 1440 (wide)" },
+    { 16, "3840 x 2160 (wide)" },
 };
 
 static void MENU3DVideoMenuResolutionFixup(Menu *m)
@@ -820,10 +823,12 @@ static void MENU3DVideoMenuResolutionFixup(Menu *m)
         const char *menu3dname  = menu3dw->getName();
         int         i;
 
-        /* the page also carries a hidden r_mode label; only the display and
-           the pulldown take rows */
+        /* the page also carries a hidden r_mode label and the rebuilt SettingsAdaptVideo
+           SwitchBox (VidL_r_mode, which already carries compact labels and auto-apply);
+           only touch retail's own display and pulldown widgets here. */
         if (menu3dcvar && menu3dcvar[0] && !Q_stricmp(menu3dcvar, "r_mode")
-            && (!menu3dtitle || strcmp(menu3dtitle, "$$Hidden$$"))) {
+            && (!menu3dtitle || strcmp(menu3dtitle, "$$Hidden$$"))
+            && (!menu3dname || strncmp(menu3dname, "Vid", 3) != 0)) {
             menu3dw->ProcessEvent(new Event("clearoptions"));
 
             for (i = 0; i < ( int )( sizeof( s_videoModeRows ) / sizeof( s_videoModeRows[0] ) ); i++) {
@@ -1357,6 +1362,7 @@ struct adaptRow_s {
 static adaptRow_s s_adaptRows[] = {
     {"advancedvideo", "$$FullScreenAntialiasing$$", "r_arb_multisample",           NULL,          NULL              },
     {"advancedvideo", "$$NvidiaAntiAliasing$$",     "r_ext_nv_multisample_filter", NULL,          NULL              },
+    {"audio",         "$$SoundDriver$$",            "s_milesdriver",               "sounddriver", NULL              },
     {"controls",      NULL,                         NULL,                          NULL,          "menu/mp/bar-fix" },
 };
 
@@ -1455,7 +1461,7 @@ struct settingsRow_s {
     const char *label;
     const char *cvar;           /* NULL for a section-only row */
     const char *widget;         /* SwitchBox | CheckBox | Slider | NULL */
-    const char *opt[4][3];      /* SwitchBox: label, command, cvar value */
+    const char *opt[12][3];     /* SwitchBox: label, command, cvar value */
     int         nopt;
     float       lo, hi, step;   /* Slider */
     const char *type;           /* Slider: "float" | "integer" */
@@ -1933,31 +1939,52 @@ static void SettingsHideVideoRetail(UIWidget *container)
 }
 
 static settingsRow_s s_videoRows[] = {
+    /* Desktop display mode & quality (4 bands = 7 rows; total 9 bands lands at y=395). */
+    {"Display & Quality", "$$VideoMode$$", "r_mode", "SwitchBox",
+     {{"Native", "set r_mode -2", "-2"},
+      {"Custom", "set r_mode -1", "-1"},
+      {"1024x768", "set r_mode 6", "6"},
+      {"1280x720", "set r_mode 12", "12"},
+      {"1280x1024", "set r_mode 8", "8"},
+      {"1600x900", "set r_mode 13", "13"},
+      {"1600x1200", "set r_mode 9", "9"},
+      {"1920x1080", "set r_mode 14", "14"},
+      {"2560x1440", "set r_mode 15", "15"},
+      {"3840x2160", "set r_mode 16", "16"}},
+     10, 0, 0, 0, NULL, 1, "$$SetVideoResolution$$"},
+
     /* retail's own row (menu_video.urc rect 162 188 120 16, linkcvar r_fullscreen):
        CVAR_LATCH, so a change lands when the auto-apply restarts the renderer. */
-    {"Display & Quality", "$$FullScreen$$", "r_fullscreen", "SwitchBox",
+    {NULL, "$$FullScreen$$", "r_fullscreen", "SwitchBox",
      {{"Full Screen", "set r_fullscreen 1", "1"},
       {"Windowed", "set r_fullscreen 0", "0"}},
      2, 0, 0, 0, NULL, 1, "$$SetFullScreen$$"},
 
-    {NULL, "$$Brightness$$", "r_gamma", "Slider",
-     {{0}}, 0, 0.5f, 3.0f, 0.1f, "float", 1,
-     "How bright everything is.  Changing it re-bakes the textures, so it restarts."},
-
-    {NULL, "FPS Counter", "cg_drawFPS", "CheckBox",
-     {{0}}, 0, 0, 0, 0, NULL, 0, "The frames-per-second readout in the corner"},
+    {NULL, "VSync", "r_swapInterval", "SwitchBox",
+     {{"$$Off$$", "set r_swapInterval 0", "0"},
+      {"$$On$$", "set r_swapInterval 1", "1"},
+      {"Adaptive", "set r_swapInterval -1", "-1"}},
+     3, 0, 0, 0, NULL, 0, "Synchronize frame presentation with your display refresh rate."},
 
     {NULL, "Frame Rate Limit", "com_maxfps", "SwitchBox",
      {{"$$Off$$", "set com_maxfps 0", "0"},
       {"60", "set com_maxfps 60", "60"},
-      {"120", "set com_maxfps 120", "120"}},
-     3, 0, 0, 0, NULL, 0, "The most frames a second the engine will draw.  Off is uncapped."},
+      {"120", "set com_maxfps 120", "120"},
+      {"144", "set com_maxfps 144", "144"}},
+     4, 0, 0, 0, NULL, 0, "The most frames a second the engine will draw.  Off is uncapped."},
+
+    {NULL, "$$Brightness$$", "r_gamma", "Slider",
+     {{0}}, 0, 0.5f, 3.0f, 0.1f, "float", 1,
+     "How bright everything is.  Changing it re-bakes the textures, so it restarts."},
 
     {NULL, "$$TextureQuality$$", "r_picmip", "SwitchBox",
      {{"$$Low$$", "set r_picmip 2", "2"},
       {"$$Medium$$", "set r_picmip 1", "1"},
       {"$$High$$", "set r_picmip 0", "0"}},
      3, 0, 0, 0, NULL, 1, "How far textures are shrunk.  Changing it restarts the renderer."},
+
+    {NULL, "FPS Counter", "cg_drawFPS", "CheckBox",
+     {{0}}, 0, 0, 0, 0, NULL, 0, "The frames-per-second readout in the corner"},
 
     /* Cut, both targets: Simple Lighting (r_light_simple), Simple Lighting Reach
        (r_light_simple_dist) and Vertex Lighting (r_vertexLight) are off the page.  They
@@ -2263,10 +2290,11 @@ static void SaveLoadAdapt(UIWidget *container, qboolean isSave)
     AdaptCommand(list, "tablecolumn", cell, "0", "alpha", head, "FileName", NULL);
     AdaptCommand(list, "tablecolumn", cell, "0", "int", head, "Timestamp", NULL);
 
-    /* the tap and the activate key are the same action, and neither one asks first */
+    /* Standard desktop interaction: single-click selects a slot (updating the
+       screenshot preview and enabling Delete/Save/Load), double-click or the
+       action button activates it. */
     AdaptCommand(list, "selectedcommand", "ui_getsavegameinfo", "4", NULL);
     AdaptCommand(list, "activatecommand", action, NULL);
-    AdaptCommand(list, "tapactivate", NULL);
     AdaptCommand(list, "autofit", "1", "3", va("%g", SV_NAME_MAX), NULL);
 
     AdaptCommand(list, "hovercommand",

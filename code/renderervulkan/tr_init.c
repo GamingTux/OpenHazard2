@@ -120,13 +120,14 @@ static const vidmode_t r_vidModes[] = {
 	{ "Mode 11: 856x480 (wide)",856,	480,	1 },
 
 	/* modes 0-11 are retail's table verbatim, and every config's r_mode keeps
-	   its retail meaning; 12-14 are this port's widescreen
-	   additions.  The video menu's rows (uilib/uimenu.cpp
-	   MENU3DVideoMenuResolutionFixup) cite these indices -- keep the two in
-	   step. */
+	   its retail meaning; 12-16 are this port's modern widescreen
+	   additions.  The video menu's rows (uilib/uimenu.cpp) cite these indices --
+	   keep the two in step. */
 	{ "Mode 12: 1280x720 (wide)",	1280,	720,	1 },
 	{ "Mode 13: 1600x900 (wide)",	1600,	900,	1 },
-	{ "Mode 14: 1920x1080 (wide)",	1920,	1080,	1 }
+	{ "Mode 14: 1920x1080 (wide)",	1920,	1080,	1 },
+	{ "Mode 15: 2560x1440 (wide)",	2560,	1440,	1 },
+	{ "Mode 16: 3840x2160 (wide)",	3840,	2160,	1 }
 };
 
 static int s_numVidModes = ( int )( sizeof( r_vidModes ) / sizeof( r_vidModes[0] ) );

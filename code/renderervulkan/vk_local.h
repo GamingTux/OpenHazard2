@@ -83,6 +83,7 @@ typedef struct vkPhysDevice_s {
 	qboolean has12Props;
 	qboolean hasDescriptorIndexing;
 	qboolean hasDescriptorIndexingExt;
+	qboolean hasPortabilitySubset;
 	qboolean hasMultiDrawIndirect;
 	qboolean hasUpdateAfterBind;
 	qboolean hasVariableDescriptorCount;
@@ -160,6 +161,7 @@ typedef struct {
 	qboolean pipelineConsultInFlight;
 	qboolean descriptorIndexing;
 	qboolean descriptorIndexingExt;
+	qboolean portabilitySubset;
 	uint32_t bindlessTextures;
 	VkDescriptorPool descriptorPool;
 	VkDescriptorSetLayout bindlessLayout;

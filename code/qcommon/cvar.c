@@ -742,7 +742,7 @@ void Cvar_Set_f( void ) {
 	buffer[0] = '\0';
 	total = 0;
 	for ( i = 2; i < argc; i++ ) {
-		len = strlen( Cmd_Argv( i ) + 1 );
+		len = strlen( Cmd_Argv( i ) ) + 1;
 		if ( total + len >= 254 ) {
 			break;
 		}

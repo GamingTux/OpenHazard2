@@ -42,6 +42,7 @@ root, for more details.
    leaves stencilBits 0 and the whole volume path stands down */
 static const VkFormat vk_depthFormats[] = {
 	VK_FORMAT_D24_UNORM_S8_UINT,
+	VK_FORMAT_D32_SFLOAT_S8_UINT,
 	VK_FORMAT_D32_SFLOAT,
 	VK_FORMAT_D16_UNORM
 };

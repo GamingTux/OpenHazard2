@@ -116,8 +116,10 @@ if(USE_RENDERER_DLOPEN)
                                 EF2_RENDERER_VULKAN=1
                                 TIKI_BONE_ARENAS=2)
     target_compile_options(     ${RENDERER_VULKAN_BINARY} PRIVATE
-                                ${RENDERER_COMPILE_OPTIONS}
-                                -fno-strict-aliasing)
+                                ${RENDERER_COMPILE_OPTIONS})
+    if(NOT MSVC)
+        target_compile_options( ${RENDERER_VULKAN_BINARY} PRIVATE -fno-strict-aliasing)
+    endif()
     target_link_options(        ${RENDERER_VULKAN_BINARY} PRIVATE ${RENDERER_LINK_OPTIONS})
 
     set_output_dirs(${RENDERER_VULKAN_BINARY})

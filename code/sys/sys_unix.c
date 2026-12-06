@@ -1044,7 +1044,11 @@ qboolean Sys_OpenFolderInPlatformFileManager( const char *path )
 {
 	Sys_ClearExecBuffer( );
 
+#ifdef __APPLE__
+	Sys_AppendToExecBuffer( "open" );
+#else
 	Sys_AppendToExecBuffer( "xdg-open" );
+#endif
 
 	Sys_AppendToExecBuffer( path );
 

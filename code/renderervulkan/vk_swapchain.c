@@ -112,22 +112,35 @@ const char *VK_Swapchain_PresentModeName( void )
 
 static void VK_PickPresentMode( vkSwapchainPlan_t *plan, VkPresentModeKHR *modes, uint32_t count )
 {
-	uint32_t i;
-	VkPresentModeKHR want[3];
+	uint32_t i, j;
+	VkPresentModeKHR want[4];
 	uint32_t wants = 0;
 
 	extern cvar_t *r_swapInterval;	/* vk_platform.c */
-	qboolean vsync = ( r_swapInterval == NULL ) || ( r_swapInterval->integer != 0 );
+	int interval = r_swapInterval ? r_swapInterval->integer : 1;
 
 	/* fifo is the only mode every surface must report */
-	want[wants++] = vsync ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR;
+	if ( interval == 0 ) {
+		/* VSync Off: uncapped, lowest latency */
+		want[wants++] = VK_PRESENT_MODE_IMMEDIATE_KHR;
+		want[wants++] = VK_PRESENT_MODE_MAILBOX_KHR;
+		want[wants++] = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+		want[wants++] = VK_PRESENT_MODE_FIFO_KHR;
+	} else if ( interval < 0 ) {
+		/* Adaptive VSync / Low-latency triple-buffered */
+		want[wants++] = VK_PRESENT_MODE_MAILBOX_KHR;
+		want[wants++] = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+		want[wants++] = VK_PRESENT_MODE_FIFO_KHR;
+	} else {
+		/* VSync On: tear-free, paced to display refresh */
+		want[wants++] = VK_PRESENT_MODE_FIFO_KHR;
+	}
 
 	plan->presentMode = VK_PRESENT_MODE_FIFO_KHR;
 	if ( VK_PickFirstPresentMode( modes, count, want, wants ) ) {
-		for ( i = 0; i < count; i++ ) {
-			uint32_t j;
-
-			for ( j = 0; j < wants; j++ ) {
+		/* Honour preference priority order in want[], not driver enumeration order */
+		for ( j = 0; j < wants; j++ ) {
+			for ( i = 0; i < count; i++ ) {
 				if ( modes[i] == want[j] ) {
 					plan->presentMode = want[j];
 					return;

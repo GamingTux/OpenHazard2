@@ -34,42 +34,84 @@ root, for more details.
 #include "vk_procs.h"
 #include "vk_guard.h"
 
-#include <dlfcn.h>
+#ifdef USE_INTERNAL_SDL_HEADERS
+#	include "SDL_vulkan.h"
+#else
+#	include <SDL_vulkan.h>
+#endif
+
+#if defined(_WIN32)
+#	define WIN32_LEAN_AND_MEAN
+#	include <windows.h>
+#else
+#	include <dlfcn.h>
+#endif
 #include <string.h>
 
 vkProcs_t qvk;
 
+#if defined(_WIN32)
+static const char *vk_loaderCandidates[] = { "vulkan-1.dll", NULL };
+#elif defined(__APPLE__)
+static const char *vk_loaderCandidates[] = {
+	"libvulkan.1.dylib",
+	"libvulkan.dylib",
+	"libMoltenVK.dylib",
+	NULL
+};
+#else
 static const char *vk_loaderCandidates[] = { "libvulkan.so.1", "libvulkan.so", NULL };
+#endif
 
 static void *vk_loaderHandle;
+static qboolean vk_loaderOwned;
 static const char *vk_loaderName = "none";
 
 qboolean VK_Procs_Load( void )
 {
 	int i;
 
-	if ( vk_loaderHandle ) {
+	if ( qvk.GetInstanceProcAddr && qvk.CreateInstance ) {
 		return qtrue;
 	}
 
-	for ( i = 0; vk_loaderCandidates[i]; i++ ) {
-		vk_loaderHandle = dlopen( vk_loaderCandidates[i], RTLD_NOW | RTLD_LOCAL );
-		if ( vk_loaderHandle ) {
-			vk_loaderName = vk_loaderCandidates[i];
-			break;
+	/* Prefer the loader SDL already opened (honours SDL_VULKAN_LIBRARY and
+	   works identically on Linux, Windows, and macOS). */
+	qvk.GetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
+	if ( qvk.GetInstanceProcAddr ) {
+		vk_loaderOwned = qfalse;
+		vk_loaderName = "SDL_Vulkan";
+	} else {
+		for ( i = 0; vk_loaderCandidates[i]; i++ ) {
+#if defined(_WIN32)
+			vk_loaderHandle = (void *)LoadLibraryA( vk_loaderCandidates[i] );
+#else
+			vk_loaderHandle = dlopen( vk_loaderCandidates[i], RTLD_NOW | RTLD_LOCAL );
+#endif
+			if ( vk_loaderHandle ) {
+				vk_loaderOwned = qtrue;
+				vk_loaderName = vk_loaderCandidates[i];
+				break;
+			}
 		}
-	}
 
-	if ( !vk_loaderHandle ) {
-		VK_Guard_Hit( VK_GSITE_LOADER, "dlopen failed", VK_ERROR_INITIALIZATION_FAILED );
-		return qfalse;
-	}
+		if ( !vk_loaderHandle ) {
+			VK_Guard_Hit( VK_GSITE_LOADER, "Vulkan loader open failed", VK_ERROR_INITIALIZATION_FAILED );
+			return qfalse;
+		}
 
-	qvk.GetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym( vk_loaderHandle, "vkGetInstanceProcAddr" );
-	if ( !qvk.GetInstanceProcAddr ) {
-		VK_Guard_Hit( VK_GSITE_LOADER, "vkGetInstanceProcAddr missing", VK_ERROR_INITIALIZATION_FAILED );
-		VK_Procs_Unload();
-		return qfalse;
+#if defined(_WIN32)
+		qvk.GetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)(void *)GetProcAddress(
+			(HMODULE)vk_loaderHandle, "vkGetInstanceProcAddr" );
+#else
+		qvk.GetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(
+			vk_loaderHandle, "vkGetInstanceProcAddr" );
+#endif
+		if ( !qvk.GetInstanceProcAddr ) {
+			VK_Guard_Hit( VK_GSITE_LOADER, "vkGetInstanceProcAddr missing", VK_ERROR_INITIALIZATION_FAILED );
+			VK_Procs_Unload();
+			return qfalse;
+		}
 	}
 
 	VK_Procs_ResolveGlobal();
@@ -85,10 +127,15 @@ qboolean VK_Procs_Load( void )
 
 void VK_Procs_Unload( void )
 {
-	if ( vk_loaderHandle ) {
+	if ( vk_loaderHandle && vk_loaderOwned ) {
+#if defined(_WIN32)
+		FreeLibrary( (HMODULE)vk_loaderHandle );
+#else
 		dlclose( vk_loaderHandle );
-		vk_loaderHandle = NULL;
+#endif
 	}
+	vk_loaderHandle = NULL;
+	vk_loaderOwned = qfalse;
 	vk_loaderName = "none";
 	memset( &qvk, 0, sizeof( qvk ) );
 }

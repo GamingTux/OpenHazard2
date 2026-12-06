@@ -102,9 +102,11 @@ target_compile_definitions(     ${CLIENT_BINARY} PRIVATE ${CLIENT_DEFINITIONS})
 # macro/debug paths are remapped project-relative, exactly as the renderer's
 # (renderer_common.cmake): without it the shipped client embeds the build
 # machine's absolute source paths in __FILE__ and assert strings.
-list(APPEND CLIENT_COMPILE_OPTIONS
-    "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=."
-    "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}=.")
+if(NOT MSVC)
+    list(APPEND CLIENT_COMPILE_OPTIONS
+        "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=."
+        "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}=.")
+endif()
 
 target_compile_options(         ${CLIENT_BINARY} PRIVATE ${CLIENT_COMPILE_OPTIONS})
 target_link_libraries(          ${CLIENT_BINARY} PRIVATE ${COMMON_LIBRARIES} ${CLIENT_LIBRARIES})

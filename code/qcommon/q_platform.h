@@ -140,6 +140,38 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 
 
+#if defined(__APPLE__) && defined(__MACH__)
+
+#ifndef MACOS_X
+#define MACOS_X
+#endif
+
+#include <stdint.h>
+
+#define OS_STRING "macos"
+#define ID_INLINE inline
+#define PATH_SEP '/'
+
+#if defined(__aarch64__) || defined(__arm64__)
+#  define ARCH_STRING "arm64"
+#  define Q3_LITTLE_ENDIAN
+#elif defined(__x86_64__) || defined(__amd64__)
+#  define ARCH_STRING "x86_64"
+#  define Q3_LITTLE_ENDIAN
+#elif defined(__i386__)
+#  define ARCH_STRING "x86"
+#  define Q3_LITTLE_ENDIAN
+#elif defined(__ppc__)
+#  define ARCH_STRING "ppc"
+#  define Q3_BIG_ENDIAN
+#endif
+
+#define DLL_EXT ".dylib"
+#define EXE_EXT ""
+
+#endif
+
+
 #ifdef __linux__
 
 #ifndef _LINUX

@@ -84,30 +84,40 @@ byte *RB_ReadPixels( uint32_t imageIndex, int x, int y, int width, int height, s
 	}
 
 	srcRow = (size_t)vk.swapchainExtent.width * 4;
+	{
+		qboolean isBGRA = ( vk.swapchainFormat == VK_FORMAT_B8G8R8A8_UNORM
+							|| vk.swapchainFormat == VK_FORMAT_B8G8R8A8_SRGB ) ? qtrue : qfalse;
 
-	for ( row = 0; row < height; row++ ) {
-		/* the swapchain copy runs top down, the caller's rows bottom up */
-		int	sy = vk.swapchainExtent.height - 1 - ( y + row );
-		const unsigned char *src;
-		int	sx;
+		for ( row = 0; row < height; row++ ) {
+			/* the swapchain copy runs top down, the caller's rows bottom up */
+			int	sy = vk.swapchainExtent.height - 1 - ( y + row );
+			const unsigned char *src;
+			int	sx;
 
-		if ( sy < 0 || sy >= (int)vk.swapchainExtent.height ) {
-			continue;
-		}
-		src = rgba + (size_t)sy * srcRow;
-
-		dst = out + *offset + (size_t)row * padWidth;
-		for ( col = 0; col < width; col++ ) {
-			sx = x + col;
-			if ( sx < 0 || sx >= (int)vk.swapchainExtent.width ) {
-				dst[0] = dst[1] = dst[2] = 0;
-			} else {
-				const unsigned char *p = src + (size_t)sx * 4;
-				dst[0] = p[0];
-				dst[1] = p[1];
-				dst[2] = p[2];
+			if ( sy < 0 || sy >= (int)vk.swapchainExtent.height ) {
+				continue;
 			}
-			dst += 3;
+			src = rgba + (size_t)sy * srcRow;
+
+			dst = out + *offset + (size_t)row * padWidth;
+			for ( col = 0; col < width; col++ ) {
+				sx = x + col;
+				if ( sx < 0 || sx >= (int)vk.swapchainExtent.width ) {
+					dst[0] = dst[1] = dst[2] = 0;
+				} else {
+					const unsigned char *p = src + (size_t)sx * 4;
+					if ( isBGRA ) {
+						dst[0] = p[2];
+						dst[1] = p[1];
+						dst[2] = p[0];
+					} else {
+						dst[0] = p[0];
+						dst[1] = p[1];
+						dst[2] = p[2];
+					}
+				}
+				dst += 3;
+			}
 		}
 	}
 
@@ -242,12 +252,8 @@ void R_ScreenShot_f( void )
 	int		width, height;
 	qboolean silent;
 
-	if ( ri.Cmd_Argc() < 2 ) {
-		return;
-	}
-
 	silent = qfalse;
-	if ( !strcmp( ri.Cmd_Argv( 1 ), "silent" ) ) {
+	if ( ri.Cmd_Argc() >= 2 && !strcmp( ri.Cmd_Argv( 1 ), "silent" ) ) {
 		silent = qtrue;
 	}
 

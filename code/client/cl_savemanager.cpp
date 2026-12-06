@@ -22,6 +22,7 @@ Elite Force II SDK agreement.  See LICENSING.md.
 #define LSM_PROP_EMPTY            "EMPTY"
 #define LSM_CVAR_SAVEMENAME       "savegamename"
 #define LSM_CMD_SAVEGAME          "savegame %s"
+#define LSM_CMD_LOADGAME          "loadgame %s"
 #define LSM_CMD_SAVEGAME_AUTO     "savegame SaveGame%010d"
 #define LSM_NONESAVE_MSG          "loadLastSaveGame: There are no save games to load\n"
 #define LSM_CMD_OKDIALOG          "showmenu OkDialog\n"
@@ -426,7 +427,7 @@ void LoadSaveGameManager::loadLastSaveGame(void)
     }
 
     if (best) {
-        Com_sprintf(buf, sizeof(buf), LSM_CMD_SAVEGAME, best->saveName);
+        Com_sprintf(buf, sizeof(buf), LSM_CMD_LOADGAME, best->saveName);
         Cbuf_ExecuteText(EXEC_NOW, buf);
     } else {
         Com_Printf(LSM_NONESAVE_MSG);

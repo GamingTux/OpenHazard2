@@ -48,6 +48,10 @@ root, for more details.
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef USE_ICON
+#	include "../sdl/sdl_icon.h"
+#endif
+
 #undef CLIENT_WINDOW_TITLE
 #define CLIENT_WINDOW_TITLE "OpenHazard2"
 
@@ -286,7 +290,13 @@ qboolean VKimp_WindowCreate( int width, int height, int fullscreen, qboolean hid
 	}
 
 	if ( fullscreen ) {
-		flags |= SDL_WINDOW_FULLSCREEN;
+		if ( r_mode && r_mode->integer == -2 ) {
+			flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+		} else {
+			flags |= SDL_WINDOW_FULLSCREEN;
+		}
+	} else {
+		flags |= SDL_WINDOW_RESIZABLE;
 	}
 
 	SDL_window = SDL_CreateWindow( CLIENT_WINDOW_TITLE,
@@ -296,6 +306,27 @@ qboolean VKimp_WindowCreate( int width, int height, int fullscreen, qboolean hid
 		VK_Guard_Hit( VK_GSITE_SURFACE, "SDL_CreateWindow(SDL_WINDOW_VULKAN)", VK_ERROR_INITIALIZATION_FAILED );
 		return qfalse;
 	}
+
+#ifdef USE_ICON
+	{
+		SDL_Surface *icon = SDL_CreateRGBSurfaceFrom(
+			(void *)CLIENT_WINDOW_ICON.pixel_data,
+			CLIENT_WINDOW_ICON.width,
+			CLIENT_WINDOW_ICON.height,
+			CLIENT_WINDOW_ICON.bytes_per_pixel * 8,
+			CLIENT_WINDOW_ICON.bytes_per_pixel * CLIENT_WINDOW_ICON.width,
+#ifdef Q3_LITTLE_ENDIAN
+			0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000
+#else
+			0xFF000000, 0x00FF0000, 0x0000FF00, 0x000000FF
+#endif
+		);
+		if ( icon ) {
+			SDL_SetWindowIcon( SDL_window, icon );
+			SDL_FreeSurface( icon );
+		}
+	}
+#endif
 
 	return qtrue;
 }
@@ -444,6 +475,18 @@ qboolean R_SetMode( int mode, glconfig_t *vkConfigOut )
 
 	free( extensionNames );
 
+	if ( r_swapInterval ) {
+		r_swapInterval->modified = qfalse;
+	}
+
+	/* Keep vidWidth/vidHeight aligned with the actual swapchain pixels (important
+	   on Wayland fullscreen and HiDPI displays where compositor extent may differ). */
+	if ( vk.swapchain != VK_NULL_HANDLE && vk.swapchainExtent.width > 0 && vk.swapchainExtent.height > 0 ) {
+		width = (int)vk.swapchainExtent.width;
+		height = (int)vk.swapchainExtent.height;
+		aspect = (float)width / (float)height;
+	}
+
 	VKimp_FillConfig( &vkConfig, width, height, aspect, fullscreen ? qtrue : qfalse );
 
 	/* the twin hands the window to the input layer here; it has no other caller */
@@ -489,16 +532,19 @@ void R_SetFullscreen( qboolean fullScreen, glconfig_t *vkConfigOut )
 	height = vkConfig.vidHeight;
 	aspect = vkConfig.windowAspect;
 
-	if ( SDL_SetWindowFullscreen( SDL_window, fullScreen ? SDL_WINDOW_FULLSCREEN : 0 ) != 0 ) {
-		VK_Guard_Hit( VK_GSITE_SURFACE, "SDL_SetWindowFullscreen", VK_ERROR_INITIALIZATION_FAILED );
+	{
+		Uint32 fsFlag = 0;
+		if ( fullScreen ) {
+			fsFlag = ( r_mode && r_mode->integer == -2 )
+						 ? SDL_WINDOW_FULLSCREEN_DESKTOP
+						 : SDL_WINDOW_FULLSCREEN;
+		}
+		if ( SDL_SetWindowFullscreen( SDL_window, fsFlag ) != 0 ) {
+			VK_Guard_Hit( VK_GSITE_SURFACE, "SDL_SetWindowFullscreen", VK_ERROR_INITIALIZATION_FAILED );
+		}
 	}
 
 	VK_Platform_ModeSize( r_mode->integer, &width, &height, &aspect );
-	VKimp_FillConfig( &vkConfig, width, height, aspect, fullScreen );
-
-	if ( vkConfigOut ) {
-		memcpy( vkConfigOut, &vkConfig, sizeof( *vkConfigOut ) );
-	}
 
 	if ( vk.swapchain != VK_NULL_HANDLE ) {
 		/* This runs on the main thread, and the walk thread may be holding an
@@ -509,7 +555,20 @@ void R_SetFullscreen( qboolean fullScreen, glconfig_t *vkConfigOut )
 			VKimp_FrontEndWaitIdle();
 		}
 		VK_Frame_WaitIdle();
-		VK_Swapchain_Recreate( width, height );
+		if ( VK_Swapchain_Recreate( width, height ) ) {
+			VK_Target_Recreate();
+		}
+		if ( vk.swapchainExtent.width > 0 && vk.swapchainExtent.height > 0 ) {
+			width = (int)vk.swapchainExtent.width;
+			height = (int)vk.swapchainExtent.height;
+			aspect = (float)width / (float)height;
+		}
+	}
+
+	VKimp_FillConfig( &vkConfig, width, height, aspect, fullScreen );
+
+	if ( vkConfigOut ) {
+		memcpy( vkConfigOut, &vkConfig, sizeof( *vkConfigOut ) );
 	}
 }
 

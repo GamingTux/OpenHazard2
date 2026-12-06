@@ -13,8 +13,8 @@ set(INTERNAL_SDL_DIR ${SOURCE_DIR}/thirdparty/SDL2-2.32.8)
 
 include(utils/arch)
 
-if(WIN32)
-    # On Windows we have internal SDL binaries we can use
+if(WIN32 AND EXISTS "${SOURCE_DIR}/thirdparty/libs")
+    # On Windows use bundled SDL binaries when present
     set(HAVE_INTERNAL_SDL true)
 endif()
 

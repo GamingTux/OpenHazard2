@@ -134,12 +134,17 @@ static ALuint S_OPENAL_Format(float width, int channels);
 
 #if defined(_WIN64)
 #    define ALDRIVER_DEFAULT "OpenAL64.dll"
+#    define ALDRIVER_FALLBACK "OpenAL32.dll"
 #elif defined(_WIN32)
 #    define ALDRIVER_DEFAULT "OpenAL32.dll"
+#elif defined(__APPLE__)
+#    define ALDRIVER_DEFAULT "libopenal.1.dylib"
+#    define ALDRIVER_FALLBACK "/System/Library/Frameworks/OpenAL.framework/OpenAL"
 #elif defined(__OpenBSD__)
 #    define ALDRIVER_DEFAULT "libopenal.so"
 #else
 #    define ALDRIVER_DEFAULT "libopenal.so.1"
+#    define ALDRIVER_FALLBACK "libopenal.so"
 #endif
 
 #ifdef AL_SOFT_source_resampler
@@ -564,7 +569,16 @@ qboolean S_OPENAL_Init()
 
     if (!QAL_Init(s_openaldriver->string)) {
         Com_Printf("Failed to load library: \"%s\".\n", s_openaldriver->string);
-        if (!Q_stricmp(s_openaldriver->string, ALDRIVER_DEFAULT) || !QAL_Init(ALDRIVER_DEFAULT)) {
+        bool loaded = false;
+        if (Q_stricmp(s_openaldriver->string, ALDRIVER_DEFAULT) != 0) {
+            loaded = QAL_Init(ALDRIVER_DEFAULT);
+        }
+#ifdef ALDRIVER_FALLBACK
+        if (!loaded && Q_stricmp(s_openaldriver->string, ALDRIVER_FALLBACK) != 0) {
+            loaded = QAL_Init(ALDRIVER_FALLBACK);
+        }
+#endif
+        if (!loaded) {
             return qfalse;
         }
     }

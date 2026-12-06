@@ -52,9 +52,11 @@ endif()
 # "0 such strings after"; here it is a no-op for behaviour, so the renderer
 # keeps every diagnostic it prints today -- only the path prefix inside the
 # string changes.
-list(APPEND RENDERER_COMPILE_OPTIONS
-    "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=."
-    "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}=.")
+if(NOT MSVC)
+    list(APPEND RENDERER_COMPILE_OPTIONS
+        "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=."
+        "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}=.")
+endif()
 
 list(APPEND RENDERER_LIBRARIES ${COMMON_LIBRARIES})
 

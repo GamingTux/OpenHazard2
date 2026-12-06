@@ -3117,10 +3117,12 @@ static savegamestruct_t *UI_FindSaveGame(const char *name)
         FS_FCloseFile(f);
 
         if (!strcmp(name, save.saveName)) {
+            FS_FreeFileList(filenames);
             return &save;
         }
     }
 
+    FS_FreeFileList(filenames);
     return NULL;
 }
 
@@ -3129,7 +3131,7 @@ static void UI_GetSaveGameInfo_f(void)
     str name;
     GameplayManager *gpm;
 
-    if (Cmd_Argc() < 1) {
+    if (Cmd_Argc() < 2) {
         Com_Printf("usage: selectedsavegame <savegamename>\n");
         return;
     }

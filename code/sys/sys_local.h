@@ -61,8 +61,8 @@ void Sys_GLimpSafeInit( void );
 void Sys_GLimpInit( void );
 void Sys_PlatformInit( void );
 void Sys_PlatformExit( void );
-void Sys_SigHandler( int signal ) Q_NO_RETURN;
-void Sys_SigHandlerEx( int signal, void *siginfo, void *context ) Q_NO_RETURN;
+void Sys_SigHandler( int signal );
+void Sys_SigHandlerEx( int signal, void *siginfo, void *context );
 void Sys_ErrorDialog( const char *error );
 
 int Sys_PID( void );

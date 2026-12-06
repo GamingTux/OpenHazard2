@@ -21,6 +21,16 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 #include <signal.h>
 #include <stdlib.h>
 #include <limits.h>
@@ -236,22 +246,112 @@ cpuFeatures_t Sys_GetProcessorFeatures( void )
 
 #define SYS_MODEL_LEN 256
 
+#if defined( __linux__ )
 static const char *Sys_FirstField( const char *path, const char *key, char *out, size_t outlen );
+
+static const char *Sys_ArmPartName( const char *implementer, const char *part )
+{
+	unsigned long imp = strtoul( implementer, NULL, 0 );
+	unsigned long prt = strtoul( part, NULL, 0 );
+
+	if( imp == 0x41 ) {
+		switch( prt ) {
+		case 0xd03: return "ARM Cortex-A53";
+		case 0xd05: return "ARM Cortex-A55";
+		case 0xd07: return "ARM Cortex-A57";
+		case 0xd08: return "ARM Cortex-A72";
+		case 0xd09: return "ARM Cortex-A73";
+		case 0xd0a: return "ARM Cortex-A75";
+		case 0xd0b: return "ARM Cortex-A76";
+		case 0xd0c: return "ARM Neoverse N1";
+		case 0xd0d: return "ARM Cortex-A77";
+		case 0xd40: return "ARM Neoverse V1";
+		case 0xd41: return "ARM Cortex-A78";
+		case 0xd44: return "ARM Cortex-X1";
+		case 0xd46: return "ARM Cortex-A510";
+		case 0xd47: return "ARM Cortex-A710";
+		case 0xd48: return "ARM Cortex-X2";
+		case 0xd49: return "ARM Neoverse N2";
+		case 0xd4d: return "ARM Cortex-A715";
+		case 0xd4e: return "ARM Cortex-X3";
+		case 0xd80: return "ARM Cortex-A520";
+		case 0xd81: return "ARM Cortex-A720";
+		case 0xd82: return "ARM Cortex-X4";
+		default: break;
+		}
+	}
+	return NULL;
+}
+
+static void Sys_ReadTrimmedFile( const char *path, char *out, size_t outlen )
+{
+	FILE *fp = fopen( path, "r" );
+	if( !fp ) {
+		return;
+	}
+	if( fgets( out, (int)outlen, fp ) ) {
+		size_t n = strlen( out );
+		while( n > 0 && ( out[n - 1] == '\n' || out[n - 1] == '\r' || out[n - 1] == ' ' || out[n - 1] == '\t' ) ) {
+			out[--n] = 0;
+		}
+	}
+	fclose( fp );
+}
+#endif
 
 const char *Sys_GetCPUModel( void )
 {
 	static char model[SYS_MODEL_LEN];
-	const char *p;
 
 	if( model[0] )
 		return model;
 
 	model[0] = 0;
-	p = Sys_FirstField( "/proc/cpuinfo", "model name", model, sizeof( model ) );
-	if( !p )
-		p = Sys_FirstField( "/proc/cpuinfo", "Hardware", model, sizeof( model ) );
-	if( !p )
-		p = Sys_FirstField( "/proc/cpuinfo", "Processor", model, sizeof( model ) );
+
+#if defined( __linux__ )
+	{
+		const char *p = Sys_FirstField( "/proc/cpuinfo", "model name", model, sizeof( model ) );
+		if( !p )
+			p = Sys_FirstField( "/proc/cpuinfo", "Hardware", model, sizeof( model ) );
+		if( !p )
+			p = Sys_FirstField( "/proc/cpuinfo", "Processor", model, sizeof( model ) );
+		if( !p ) {
+			char imp[32] = { 0 };
+			char part[32] = { 0 };
+			if( Sys_FirstField( "/proc/cpuinfo", "CPU implementer", imp, sizeof( imp ) )
+				&& Sys_FirstField( "/proc/cpuinfo", "CPU part", part, sizeof( part ) ) ) {
+				const char *armName = Sys_ArmPartName( imp, part );
+				if( armName ) {
+					Q_strncpyz( model, armName, sizeof( model ) );
+				} else {
+					Com_sprintf( model, sizeof( model ), "ARM (%s/%s)", imp, part );
+				}
+			}
+		}
+	}
+#elif defined( __APPLE__ )
+	{
+		size_t len = sizeof( model );
+		if( sysctlbyname( "machdep.cpu.brand_string", model, &len, NULL, 0 ) != 0 ) {
+			model[0] = 0;
+		}
+	}
+#elif defined( _WIN32 )
+	{
+		HKEY key;
+		if( RegOpenKeyExA( HKEY_LOCAL_MACHINE,
+						   "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+						   0, KEY_READ, &key ) == ERROR_SUCCESS ) {
+			DWORD size = sizeof( model ) - 1;
+			DWORD type = 0;
+			if( RegQueryValueExA( key, "ProcessorNameString", NULL, &type, (LPBYTE)model, &size ) == ERROR_SUCCESS
+				&& ( type == REG_SZ || type == REG_EXPAND_SZ ) ) {
+				model[size] = 0;
+			}
+			RegCloseKey( key );
+		}
+	}
+#endif
 
 	if( !model[0] )
 		Q_strncpyz( model, "Unknown", sizeof( model ) );
@@ -269,15 +369,15 @@ const char *Sys_GetDeviceModel( void )
 	model[0] = 0;
 
 #if defined( __linux__ )
+	Sys_ReadTrimmedFile( "/sys/devices/virtual/dmi/id/product_name", model, sizeof( model ) );
+	if( !model[0] ) {
+		Sys_ReadTrimmedFile( "/proc/device-tree/model", model, sizeof( model ) );
+	}
+#elif defined( __APPLE__ )
 	{
-		FILE *fp = fopen( "/sys/devices/virtual/dmi/id/product_name", "r" );
-		if( fp ) {
-			if( fgets( model, sizeof( model ), fp ) ) {
-				size_t n = strlen( model );
-				while( n > 0 && ( model[n - 1] == '\n' || model[n - 1] == '\r' ) )
-					model[--n] = 0;
-			}
-			fclose( fp );
+		size_t len = sizeof( model );
+		if( sysctlbyname( "hw.model", model, &len, NULL, 0 ) != 0 ) {
+			model[0] = 0;
 		}
 	}
 #endif
@@ -285,6 +385,7 @@ const char *Sys_GetDeviceModel( void )
 	return model;
 }
 
+#if defined( __linux__ )
 static const char *Sys_FirstField( const char *path, const char *key, char *out, size_t outlen )
 {
 	char  line[512];
@@ -318,6 +419,7 @@ static const char *Sys_FirstField( const char *path, const char *key, char *out,
 	fclose( fp );
 	return NULL;
 }
+#endif
 
 void Sys_Init(void)
 {
@@ -573,14 +675,39 @@ char *Sys_ParseProtocolUri( const char *uri )
 #	endif
 #endif
 
+static volatile sig_atomic_t sys_signalQuit = 0;
+
 void Sys_SigHandler( int signum )
 {
+	if( signum == SIGTERM || signum == SIGINT )
+	{
+		/* Defer termination to the main loop: calling CL_Shutdown/SV_Shutdown
+		   directly inside an async signal handler deadlocks or faults against
+		   in-flight Vulkan/SDL/OpenAL work.  A second signal forces an immediate exit. */
+		if( sys_signalQuit )
+		{
+			_exit( 128 + signum );
+		}
+		sys_signalQuit = signum;
+		return;
+	}
+
 	Sys_SigHandlerEx( signum, NULL, NULL );
 }
 
 void Sys_SigHandlerEx( int signum, void *siginfo, void *context )
 {
 	static qboolean signalcaught = qfalse;
+
+	if( signum == SIGTERM || signum == SIGINT )
+	{
+		if( sys_signalQuit )
+		{
+			_exit( 128 + signum );
+		}
+		sys_signalQuit = signum;
+		return;
+	}
 
 	if( signalcaught )
 	{
@@ -599,23 +726,11 @@ void Sys_SigHandlerEx( int signum, void *siginfo, void *context )
 
 		fflush(NULL);
 
-		if (signum != SIGTERM && signum != SIGINT) {
-			signal(SIGABRT, SIG_DFL);
-			abort();
-		}
-
-		VM_Forced_Unload_Start();
-#ifndef DEDICATED
-		CL_Shutdown();
-#endif
-		SV_Shutdown(va("Received signal %d", signum) );
-		VM_Forced_Unload_Done();
+		signal(SIGABRT, SIG_DFL);
+		abort();
 	}
 
-	if( signum == SIGTERM || signum == SIGINT )
-		Sys_Exit( 1 );
-	else
-		Sys_Exit( 2 );
+	Sys_Exit( 2 );
 }
 
 int main( int argc, char **argv )
@@ -744,6 +859,13 @@ int main( int argc, char **argv )
 	   window down before the process ends. */
 	while( !Com_QuitRequested() )
 	{
+		if( sys_signalQuit )
+		{
+			int sig = (int)sys_signalQuit;
+			Com_Printf( "Received signal %d, shutting down cleanly...\n", sig );
+			Cbuf_ExecuteText( EXEC_NOW, va( "quit Received signal %d\n", sig ) );
+			break;
+		}
 		Com_Frame( );
 	}
 #endif

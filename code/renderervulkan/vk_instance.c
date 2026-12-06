@@ -205,6 +205,46 @@ static void VK_ApiName( uint32_t v, char *out, size_t len )
 			  VK_API_VERSION_PATCH( v ) );
 }
 
+#ifndef VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME
+#define VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME "VK_KHR_portability_enumeration"
+#endif
+#ifndef VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
+#define VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR 0x00000001
+#endif
+
+static qboolean VK_Instance_ExtensionAvailable( const char *name )
+{
+	VkExtensionProperties *props;
+	uint32_t count = 0;
+	uint32_t i;
+	qboolean found = qfalse;
+
+	if ( !qvk.EnumerateInstanceExtensionProperties ) {
+		return qfalse;
+	}
+
+	if ( qvk.EnumerateInstanceExtensionProperties( NULL, &count, NULL ) != VK_SUCCESS || count == 0 ) {
+		return qfalse;
+	}
+
+	props = (VkExtensionProperties *)malloc( sizeof( VkExtensionProperties ) * count );
+	if ( !props ) {
+		return qfalse;
+	}
+
+	if ( qvk.EnumerateInstanceExtensionProperties( NULL, &count, props ) == VK_SUCCESS ) {
+		for ( i = 0; i < count; i++ ) {
+			if ( !strcmp( props[i].extensionName, name ) ) {
+				found = qtrue;
+				break;
+			}
+		}
+	}
+
+	free( props );
+	return found;
+}
+
 qboolean VK_Instance_Create( const char *const *surfaceExtensions, int numSurfaceExtensions )
 {
 	VkApplicationInfo app;
@@ -213,6 +253,7 @@ qboolean VK_Instance_Create( const char *const *surfaceExtensions, int numSurfac
 	uint32_t numExtensions = 0;
 	VkResult result = VK_ERROR_INITIALIZATION_FAILED;
 	uint32_t loaderApiVersion;
+	qboolean hasPortabilityEnum = qfalse;
 	size_t i;
 	size_t versionIndex;
 
@@ -233,10 +274,27 @@ qboolean VK_Instance_Create( const char *const *surfaceExtensions, int numSurfac
 	loaderApiVersion = vk.instanceApiVersion;
 
 	if ( surfaceExtensions ) {
-		for ( i = 0; i < (size_t)numSurfaceExtensions && numExtensions < 30; i++ ) {
+		for ( i = 0; i < (size_t)numSurfaceExtensions && numExtensions < 29; i++ ) {
 			extensionNames[numExtensions++] = surfaceExtensions[i];
 		}
 	}
+
+#ifdef VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME
+	/* MoltenVK on macOS requires portability enumeration when exposed by the loader. */
+	if ( VK_Instance_ExtensionAvailable( VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME ) ) {
+		qboolean already = qfalse;
+		for ( i = 0; i < numExtensions; i++ ) {
+			if ( !strcmp( extensionNames[i], VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME ) ) {
+				already = qtrue;
+				break;
+			}
+		}
+		if ( !already && numExtensions < 31 ) {
+			extensionNames[numExtensions++] = VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
+		}
+		hasPortabilityEnum = qtrue;
+	}
+#endif
 
 	memset( &app, 0, sizeof( app ) );
 	app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -248,6 +306,11 @@ qboolean VK_Instance_Create( const char *const *surfaceExtensions, int numSurfac
 
 	memset( &createInfo, 0, sizeof( createInfo ) );
 	createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+#ifdef VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
+	if ( hasPortabilityEnum ) {
+		createInfo.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+	}
+#endif
 	createInfo.pApplicationInfo = &app;
 	createInfo.enabledExtensionCount = numExtensions;
 	createInfo.ppEnabledExtensionNames = extensionNames;
@@ -385,6 +448,7 @@ static void VK_QueryDevice( vkPhysDevice_t *out )
 				out->extensionCount = count;
 				qvk.EnumerateDeviceExtensionProperties( out->device, NULL, &count, extensions );
 				hasExt = VK_HasExtension( out, VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME );
+				out->hasPortabilitySubset = VK_HasExtension( out, "VK_KHR_portability_subset" );
 			}
 		}
 	}
@@ -573,6 +637,7 @@ int VK_Device_Select( void )
 	vk.presentFamily = list[best].presentFamily;
 	vk.descriptorIndexing = list[best].hasDescriptorIndexing;
 	vk.descriptorIndexingExt = list[best].hasDescriptorIndexingExt;
+	vk.portabilitySubset = list[best].hasPortabilitySubset;
 	vk.bindless = list[best].supportsBindless;
 	vk.multiDrawIndirect = list[best].hasMultiDrawIndirect;
 	vk.updateAfterBind = list[best].hasUpdateAfterBind;
@@ -623,6 +688,10 @@ qboolean VK_Device_Create( void )
 	}
 
 	enabled[numEnabled++] = vk_deviceExtensions[0];
+
+	if ( vk.portabilitySubset ) {
+		enabled[numEnabled++] = "VK_KHR_portability_subset";
+	}
 
 	if ( vk.descriptorIndexingExt ) {
 		enabled[numEnabled++] = vk_deviceExtensions[1];
