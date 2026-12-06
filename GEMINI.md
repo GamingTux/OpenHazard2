@@ -7,28 +7,27 @@
 - **Repository root:** `/home/playx/Downloads/OpenHazard2`
   - Remote `upstream`: `https://github.com/imjustadudegamer/Provenance-Elite-Force-II-decomp-Android-linux.git` (`master` tracks `upstream/master`)
   - Active development branch: `main` (ready to be pushed to `GamingTux/OpenHazard2` as `origin` when requested)
-- **Retail GOG game data (NEVER commit into Git!):** `~/.local/share/provenanceef2/` (`base/*.pk3`, 84 BSP maps)
+- **Retail GOG game data (NEVER commit into Git!):** `~/.local/share/openhazard2/` (`base/*.pk3`, 84 BSP maps)
 - **Host target:** Raspberry Pi 5 (ARM64 / VideoCore VII Vulkan, Wayland, Debian/RPiOS, GCC 14.2, CMake 3.31+, Ninja)
-- **Launcher:** `./openhazard2.sh` (runs `provenanceef2` with `+set fs_basepath "${OPENHAZARD2_DATA:-$HOME/.local/share/provenanceef2}"`)
+- **Launcher:** `./openhazard2.sh` (runs `openhazard2` with `+set fs_basepath "${OPENHAZARD2_DATA:-$HOME/.local/share/openhazard2}"`)
 
 ## 2. Build & Verification Commands
 
-All native engine, Vulkan renderer, and game targets live in `app/src/main/cpp/`:
+All native engine, Vulkan renderer, and game targets live directly at the repository root (`CMakeLists.txt`, `cmake/`, `code/`):
 
 ```bash
-# Clean configure + build (Linux ARM64/x86_64, Vulkan-only)
-cd app/src/main/cpp
+# Clean configure + build (Linux ARM64/x86_64, Windows, macOS — Vulkan-only)
 cmake --preset linux-vulkan
 ninja -C build -j4
 ```
 
-Outputs land in `app/src/main/cpp/build/Release/`:
-- `provenanceef2` (client), `provenanceef2ded` (dedicated server)
+Outputs land in `build/Release/`:
+- `openhazard2` (client), `openhazard2ded` (dedicated server)
 - `renderer_vulkan.so` (pure Vulkan backend, `dlopen("libvulkan.so.1")`, zero link-time Vulkan dep)
-- `game.so`, `cgame.so` (native Linux shared modules)
+- `game.so`, `cgame.so` (native shared modules)
 
 ### Vulkan Shader Rule
-Vulkan GLSL shaders compile offline to embedded SPIR-V headers (`vk_shaders_embedded3d.h`). Whenever editing shaders in `code/renderervulkan/`, regenerate SPIR-V and verify:
+Vulkan GLSL shaders compile offline to embedded SPIR-V headers (`code/renderervulkan/vk_shaders_embedded3d.h`). Whenever editing shaders in `code/renderervulkan/shaders/`, regenerate SPIR-V and verify:
 ```bash
 python3 tools/build_vk_spirv.py --check
 ```
@@ -41,7 +40,7 @@ python3 tools/build_vk_spirv.py --check
 ## 3. Licensing & Git Hygiene (Strict)
 
 - See `LICENSING.md`: engine code is **GPL-2.0-or-later** (id Tech 3 / OpenMoHAA); the EF2 game layer is governed by **Ritual Entertainment's 2003 SDK license** (`docs/EF2-SDK-licenseAgreement.txt`).
-- **NEVER commit retail assets** (`*.pk3`, `*.dll`, `*.exe`, `*.sav`, `*.tga` screenshots, `logs/`, `app/src/main/cpp/build/`).
+- **NEVER commit retail assets** (`*.pk3`, `*.dll`, `*.exe`, `*.sav`, `*.tga` screenshots, `logs/`, `build/`).
 - Preserve all upstream comments, parity invariants (`EF2_MULTITHREAD` never threads `fgame`/`cgame`/script VM), and clean separation from `upstream/master` so future upstream syncs remain easy.
 
 ## 4. Reference Sibling Projects (Local Read-Only Porting Sources)

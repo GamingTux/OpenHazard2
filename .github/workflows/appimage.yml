@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   appimage:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
 
     steps:
@@ -39,49 +39,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential \
+            cmake \
+            ninja-build \
             libsdl2-dev \
             libvulkan-dev \
             desktop-file-utils \
             appstream \
             file \
             patchelf
-          # Ubuntu 22.04's apt cmake is 3.22; the tree requires 3.25
-          # (app/src/main/cpp/CMakeLists.txt:1).  Kitware's PyPI wheel is the
-          # same cmake, without adding an apt repository.
-          python3 -m pip install --quiet "cmake>=3.31" ninja
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Build the vendored SDL 2.30.9
-        run: |
-          set -euo pipefail
-          # Ubuntu 22.04 ships SDL 2.0.20; the engine calls SDL_CPUPauseInstruction
-          # (2.0.24+) and the port is tested against the 2.30.9 it vendors for
-          # Android.  Build that SDL here so the image carries the tested library
-          # and the floor stays the runner's glibc.  Wayland is off: the runner
-          # has no wayland-protocols XML, and XWayland carries the X11 driver on
-          # Wayland desktops.
-          cmake -S app/src/main/cpp/code/thirdparty/SDL2-2.30.9 -B /tmp/sdl \
-            -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX=/usr/local \
-            -DSDL_TESTS=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_EXAMPLES=OFF \
-            -DSDL_STATIC=OFF -DSDL_SHARED=ON -DSDL_WAYLAND=OFF
-          cmake --build /tmp/sdl -j"$(nproc)"
-          sudo cmake --install /tmp/sdl
-          sudo ldconfig
-          pkg-config --modversion sdl2
 
       - name: Build and package the AppImage
         run: |
           set -euo pipefail
-          app/package_appimage.sh --jobs "$(nproc)"
+          packaging/package_appimage.sh --jobs "$(nproc)"
 
       - name: Upload the AppImage
         uses: actions/upload-artifact@v4
         with:
-          name: ProvenanceEF2-${{ github.sha }}-x86_64
+          name: OpenHazard2-${{ github.sha }}-x86_64
           if-no-files-found: error
           compression-level: 0
           path: |
-            app/appimage/dist/*.AppImage
-            app/appimage/dist/*.AppImage.sha256
-            app/appimage/dist/*.build-info.txt
+            packaging/appimage/dist/*.AppImage
+            packaging/appimage/dist/*.AppImage.sha256
+            packaging/appimage/dist/*.build-info.txt

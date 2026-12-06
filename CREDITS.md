@@ -1,8 +1,8 @@
 # Credits
 
-**ProvenanceEF2** is an unofficial, non-commercial port of *Star Trek: Voyager , 
-Elite Force II* to Android. It is not affiliated with or endorsed by any rights
-holder.
+**OpenHazard2** is an unofficial, non-commercial port and enhancement of *Star
+Trek: Voyager — Elite Force II* for Linux (ARM64 / Raspberry Pi 5 & x86_64),
+Windows, and macOS. It is not affiliated with or endorsed by any rights holder.
 
 *Star Trek: Voyager, Elite Force II* (2003) was developed by **Ritual
 Entertainment** and published by **Activision**. The 2000 predecessor, *Star
@@ -14,6 +14,8 @@ set out in `LICENSING.md`.
 
 ## Upstream work this port builds on
 
+- **ProvenanceEF2** (`imjustadudegamer`), the upstream Android/Linux Elite Force II
+  port, Vulkan renderer, and retail-verified reconstruction that OpenHazard2 builds on.
 - **id Tech 3**, the engine lineage. EF2 shipped a modified id Tech 3; this port
   starts from the de-MOHAAd tree of **OpenMoHAA**, itself derived from id Software's
   Quake III Arena GPL release and from the OpenMoHAA project.

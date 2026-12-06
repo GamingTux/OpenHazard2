@@ -1,22 +1,22 @@
 # Architecture
 
-A native Android port of *Star Trek: Voyager, Elite Force II*, built on a
-de-MOHAAd id Tech 3 engine lineage. Every function, struct, table and constant is
-held to the EF2 SDK and the retail Mac PPC binaries; the engine, the game DLL,
-the cgame, the Vulkan renderer (with its GLES 3.0 twin) and the tiki/skeletor
-model layer all build from one tree.
+OpenHazard2 is a native desktop (Linux ARM64 / Raspberry Pi 5 & x86-64, Windows,
+macOS) Vulkan port of *Star Trek: Voyager — Elite Force II*, built on a
+de-MOHAAd id Tech 3 engine lineage (ProvenanceEF2 / OpenMoHAA). The engine, game
+DLL, cgame, Vulkan renderer, and tiki/skeletor model layer all build from one
+clean CMake tree.
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `app/` | the Android module (`build.gradle.kts`, manifest, assets, java, res) |
-| `app/src/main/cpp/` | **all native source**: the engine modules, the renderer, the vendored third-party libraries, the CMake build |
-| `docs/` | project documentation (this file, `BUILD.md`, `RENDERER.md`, `PROVENANCE.md`, `ANDROID_PORT.md`) and the `docs/controls/` rigs |
-| `personal/scripts/` (untracked) | the build/capture wrappers, including the desktop launcher |
-| `tools/` | release tooling: the notice codemod, `license_lint.py`, `ship_text_lint.py`, `provenance_ledger.py` |
-| `LICENSING.md`, `PROVENANCE.tsv`, `COPYING.txt` | the licence statement, the per-file provenance ledger and the GPLv2 text. `docs/EF2-SDK-licenseAgreement.txt` is the Ritual SDK agreement, shipped verbatim |
-| `personal/evidence/`, `personal/oracle/` | untracked, on-disk-only material: the Mac PPC decompile corpus, the retail binary, the capture corpora |
+| `CMakeLists.txt`, `CMakePresets.json`, `cmake/` | CMake build system and platform/library modules |
+| `code/` | all native C/C++ source: engine modules, Vulkan renderer, game/cgame, vendored third-party headers/libs |
+| `packaging/` | Linux AppImage packaging script, metadata, and launcher icon |
+| `misc/` | Desktop entries, icons, and platform installer assets |
+| `docs/` | project documentation (`ARCHITECTURE.md`, `BUILD.md`, `RENDERER.md`, `PROVENANCE.md`, `LAN_MULTIPLAYER.md`) |
+| `tools/` | build & shader tools (`build_vk_spirv.py`, `gen_event_order.py`, `ef2/`) |
+| `LICENSING.md`, `PROVENANCE.tsv`, `COPYING.txt` | licence statement, per-file provenance ledger, and GPLv2 text; `docs/EF2-SDK-licenseAgreement.txt` is shipped verbatim |
 
 ## Licensing
 
@@ -29,7 +29,7 @@ cannot cover one file, so no single licence covers the tree; every source file
 carries the notice for its own provenance, `PROVENANCE.tsv` records it, and
 `tools/license_lint.py` enforces it. See `LICENSING.md`.
 
-## Native modules (`app/src/main/cpp/code/`)
+## Native modules (`code/`)
 
 | Module | Role |
 |---|---|
@@ -39,34 +39,31 @@ carries the notice for its own provenance, `PROVENANCE.tsv` records it, and
 | `fgame/` | the game module, entities, actors, weapons, AI, script responses |
 | `cgame/` | the client-game module, prediction, entities, HUD, radar, effects |
 | `uilib/` | the menu library: widgets, menus, the UI import/export tables |
-| `renderervulkan/` | the shipping renderer: the Vulkan instance/swapchain/frame, pipelines, descriptors, and the SPIR-V shader model |
-| `renderergles3/` | the GLES 3.0 reference twin, built beside Vulkan and selectable with `cl_renderer gles3` |
-| `renderercommon/` | renderer headers shared across backends |
+| `renderervulkan/` | the Vulkan renderer: instance/swapchain/frame, pipelines, descriptors, and SPIR-V shader pipeline |
+| `renderercommon/` | renderer headers and image decoders shared across the renderer |
 | `tiki/`, `skeletor/` | the model container/parser and the skeletal animation layer |
 | `botlib/` | the bot AI library (AAS routing and navigation) |
 | `script/` | the script engine and string resources |
 | `corepp/` | the port's container/string/memory layer |
 | `sdl/`, `sys/` | platform glue: window/event/context and OS services |
 | `gamespy/`, `null/`, `web/`, `tools/` | vendored service glue, null stubs, the updater, build tools |
-| `thirdparty/` | zlib, jpeg, libmad, OpenAL Soft, SDL2, fmt and the other vendored libraries |
+| `thirdparty/` | zlib, jpeg, libmad, OpenAL Soft headers, SDL2 headers, Vulkan headers |
 
 ## Module boundaries
 
 `game.so` and `cgame.so` are dlopened at run time and talk to the engine through
 `game_import_t` / `cgi` function tables, exactly as retail does. `uilib` is
 compiled into the same executable as the client and reaches the engine through
-`uiimport_t` and `uiexport_t`. The renderer is a separate shared object behind
-`refexport_t`, selected by the `cl_renderer` cvar, whose compiled default is
-`vulkan`.
+`uiimport_t` and `uiexport_t`. The Vulkan renderer is a separate shared library
+(`renderer_vulkan.so` / `.dll` / `.dylib`) behind `refexport_t`, selected by
+`cl_renderer` (default `"vulkan"`).
 
 ## Identity
 
-`app/src/main/cpp/VERSION` is the single version source: `q_version.h` derives
-`PRODUCT_VERSION` and `PRODUCT_VERSION_FULL` from it, the console banner prints
-the latter, `common.c` registers `shortversion` as a `CVAR_ROM` cvar from the
-former, and the Android manifest's `versionName` is set from the same file at
-build time. The main menu carries the same number in its lower-left corner: see
-`ANDROID_PORT.md`. No other source in the tree states a version number.
+`VERSION` at the repository root is the single version source: `q_version.h`
+derives `PRODUCT_VERSION` and `PRODUCT_VERSION_FULL` from it, the console banner
+prints the latter, `common.c` registers `shortversion` as a `CVAR_ROM` cvar from
+the former, and the main menu carries the same number in its lower-left corner.
 
 ## Two invariants
 
@@ -82,24 +79,9 @@ was in the slot before -- a script counter fed by such a getter never moves.
 Every script-event getter uses `Event::Return*` (`ReturnFloat`,
 `ReturnInteger`, `ReturnString`); `Add*` is for arguments only.
 
-## Platform and renderer switch
+## Renderer
 
-Two CMake cache variables select the target, and a third names the default:
-
-- `EF2_PLATFORM`, `linux` or `android`; picks the platform glue and the data
-  root.
-- `EF2_RENDERER`, `gles3`; gates the GLES 3.0 reference twin's sources and is the
-  only accepted value (the fixed-function backend is deleted). It exists so a
-  stale cache entry fails loudly instead of selecting nothing.
-- `EF2_DEFAULT_RENDERER`, `vulkan`; `cl_renderer`'s compiled default. The Vulkan
-  module is built unconditionally beside the GLES 3.0 twin, and the two are
-  dlopened as `renderer_vulkan` / `renderer_gles3`.
-
-The accepted divergences from retail are confined to platform glue, the sound
-backend and the renderer's platform layer (the Vulkan renderer and its GLES 3.0
-twin). Everything else is held retail-exact against the SDK and the retail
-binaries; the reasoning behind a specific claim lives in the source comment that
-carries it, and where a claim is behavioural rather than structural it is held up
-by one of the `docs/controls/` rigs -- tracked host programs that compile the
-shipping source, check it green, and go red on every planted fault. None of them
-launches the game.
+OpenHazard2 ships a single pure-Vulkan renderer (`renderer_vulkan`), loaded
+dynamically at runtime via `dlopen` (`libvulkan.so.1` on Linux, `vulkan-1.dll`
+on Windows, MoltenVK on macOS). Everything above the renderer and OS platform
+layer stays aligned with the Elite Force II SDK and retail behaviour.

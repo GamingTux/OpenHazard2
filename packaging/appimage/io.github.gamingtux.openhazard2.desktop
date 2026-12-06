@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OpenHazard2
+GenericName=First-person shooter
+Comment=Star Trek: Voyager — Elite Force II, native Linux port
+Exec=openhazard2
+Icon=io.github.gamingtux.openhazard2
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=star trek;elite force;voyager;shooter;fps;
+StartupNotify=true
+StartupWMClass=openhazard2

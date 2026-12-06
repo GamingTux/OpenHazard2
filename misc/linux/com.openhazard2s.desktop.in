@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+
+Name=OpenHazard2
+Comment=Unofficial Star Trek: Elite Force II port (based on ProvenanceEF2 / OpenMoHAA)
+Categories=Game;Shooter;
+
+Icon=com.openhazard2
+Exec=openhazard2
+Terminal=false
