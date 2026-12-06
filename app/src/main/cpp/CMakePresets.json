@@ -41,6 +41,18 @@
       }
     },
     {
+      "name": "linux-vulkan",
+      "displayName": "Linux (ARM64/x86-64), Vulkan renderer only (OpenHazard2 default)",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "EF2_PLATFORM": "linux",
+        "EF2_RENDERER": "gles3",
+        "EF2_DEFAULT_RENDERER": "vulkan",
+        "BUILD_RENDERER_GLES3": "OFF"
+      }
+    },
+    {
       "name": "android-gles3",
       "displayName": "Android (arm64-v8a), Vulkan default with the GLES 3.0 twin [needs EF2_ANDROID_NDK]",
       "inherits": "base",
@@ -62,6 +74,7 @@
   ],
   "buildPresets": [
     { "name": "linux-gles3", "configurePreset": "linux-gles3" },
+    { "name": "linux-vulkan", "configurePreset": "linux-vulkan" },
     { "name": "android-gles3", "configurePreset": "android-gles3" }
   ]
 }

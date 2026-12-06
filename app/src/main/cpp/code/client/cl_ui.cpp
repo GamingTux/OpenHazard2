@@ -2459,9 +2459,11 @@ void UI_ClearCenterPrint(void)
 
 void UI_UpdateCenterPrint(const char *s, float alpha)
 {
-    view3d->UpdateCenterPrint(s, alpha);
+    if (view3d) {
+        view3d->UpdateCenterPrint(s, alpha);
+    }
 
-    if (cg_gametype->integer == 1 || cg_gametype->integer == 2) {
+    if (cg_gametype && (cg_gametype->integer == 1 || cg_gametype->integer == 2)) {
         Cbuf_ExecuteText(EXEC_NOW, va("globalwidgetcommand dm_console print \"%s\n\"\n", s));
     }
 }
@@ -2489,9 +2491,11 @@ void UI_CenterPrint_f(void)
         alpha = 1.0;
     }
 
-    view3d->UpdateCenterPrint(s, alpha);
+    if (view3d) {
+        view3d->UpdateCenterPrint(s, alpha);
+    }
 
-    if (cg_gametype->integer == 1 || cg_gametype->integer == 2) {
+    if (cg_gametype && (cg_gametype->integer == 1 || cg_gametype->integer == 2)) {
         Cbuf_ExecuteText(EXEC_NOW, va("globalwidgetcommand dm_console print \"%s\n\"\n", s));
     }
 }

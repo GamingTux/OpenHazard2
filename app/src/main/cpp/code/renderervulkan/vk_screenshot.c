@@ -63,7 +63,9 @@ byte *RB_ReadPixels( uint32_t imageIndex, int x, int y, int width, int height, s
 	linelen  = width * 3;
 	padWidth = PAD( linelen, 4 );
 
-	*offset = 0;
+	/* Preserve caller's *offset (e.g. 18-byte TGA header prefix in VK_Shot_Full);
+	   resetting it to 0 caused VK_Shot_Full to write the header before `out` and
+	   corrupt the Zone allocator's memblock header. */
 	*padlen = padWidth - linelen;
 
 	out = ri.Hunk_AllocateTempMemory( (size_t)padWidth * height + *offset + 4 );
