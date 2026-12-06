@@ -2,9 +2,7 @@
 #define VK_VERTEX 1
 
 layout(location = 0) in vec3 a_Position;
-#ifdef VKP_NORMAL
 layout(location = 1) in vec3 a_Normal;
-#endif
 layout(location = 2) in vec4 a_Color;			
 layout(location = 3) in vec2 a_TexCoord0;		
 layout(location = 4) in vec2 a_TexCoord1;		/* tess.texCoords[i][1]; always present in the
@@ -18,6 +16,7 @@ layout(location = 4) out float v_ClipDist;
 #ifdef VKP_LIGHTMAP
 layout(location = 5) out vec2 v_TexCoord1;
 #endif
+layout(location = 6) out mediump float v_FxSpec;
 
 //@@VK_COMMON@@
 
@@ -31,6 +30,7 @@ layout(constant_id = 6) const int k_Acff       = -1;
 layout(constant_id = 7) const int k_TCGen0     = -1;
 layout(constant_id = 8) const int k_TCGen1     = -1;
 layout(constant_id = 9) const int k_ForceAlpha = -1;
+layout(constant_id = 10) const int k_DirectFx  = 0;
 
 #ifdef VKP_TCGEN0
 vec2 VK_TexGen0(vec3 pos, vec3 nrm)
@@ -479,6 +479,22 @@ void main()
 #endif
 	v_TexCoord1 = tc1;
 #endif
+
+	float fxSpec = 0.0;
+	if (k_DirectFx == 1) {
+		vec3 fn = normalize(a_Normal + vec3(0.0, 0.0, 1e-4));
+		vec3 viewDir = normalize(u_ViewOrigin - pos);
+		float ndv = clamp(abs(dot(fn, viewDir)), 0.0, 1.0);
+		vec3 keyDir = normalize(viewDir + vec3(0.18, 0.12, 0.65));
+		float ndh = clamp(abs(dot(fn, keyDir)), 0.0, 1.0);
+		float s2 = ndh * ndh;
+		float s4 = s2 * s2;
+		float spec = s4 * s4 * s4;
+		float omv = 1.0 - ndv;
+		float fresnel = omv * omv * omv;
+		fxSpec = spec * 0.42 + fresnel * 0.13;
+	}
+	v_FxSpec = fxSpec;
 
 	gl_Position = u_MVP * vec4(pos, 1.0);
 	v_FogDepth = (k_FogMode == 0) ? 0.0 : gl_Position.w;

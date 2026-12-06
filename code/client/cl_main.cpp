@@ -2297,6 +2297,20 @@ static void CL_JobPoolStats_f( void ) {
 		st.inlineCalls, st.inlineElements, st.droppedRanges );
 }
 
+static void CL_DirectFxToggle_f( void ) {
+	int cur = Cvar_VariableIntegerValue( "r_directFx" );
+	int next = cur ? 0 : 1;
+
+	Cvar_Set( "r_directFx", next ? "1" : "0" );
+	if ( next ) {
+		Com_Printf( "OpenHazard2 Direct-FX: ENHANCED\n" );
+		Cmd_ExecuteString( "centerprint \"OpenHazard2 Direct-FX: ENHANCED\"\n" );
+	} else {
+		Com_Printf( "OpenHazard2 Direct-FX: CLASSIC\n" );
+		Cmd_ExecuteString( "centerprint \"OpenHazard2 Direct-FX: CLASSIC\"\n" );
+	}
+}
+
 void CL_Init( void ) {
 	s_clientThreadId = std::this_thread::get_id();
 	int start, end;
@@ -2476,6 +2490,7 @@ void CL_Init( void ) {
 	// occurs nowhere in its string pool, so retail never registers it.
 
 	Cmd_AddCommand ("defaultSoundTrack", setDefaultSoundTrack_f);
+	Cmd_AddCommand ("oh2_directfx_toggle", CL_DirectFxToggle_f);
 
 	// PORT-ONLY DIAGNOSTIC (uivk-mt), no retail counterpart and no game effect:
 	Cmd_AddCommand ("jobpooltest", CL_JobPoolTest_f);
@@ -2490,6 +2505,10 @@ void CL_Init( void ) {
 	SCR_Init ();
 
 	Cbuf_Execute (0);
+
+	if ( !Key_GetBinding( K_F8 ) || !Key_GetBinding( K_F8 )[0] ) {
+		Key_SetBinding( K_F8, "oh2_directfx_toggle" );
+	}
 
 	Cvar_Set( "cl_running", "1" );
 

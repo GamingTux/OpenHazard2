@@ -375,13 +375,10 @@ void RB_SurfaceTriangles( srfTriangles_t *srf ) {
 	texCoords = tess.texCoords[ vertBase ][0];
 	color     = tess.vertexColors[ vertBase ];
 
-	/* walk side: needsNormal gates the dlight vertex colours */
-	if ( r_shownormals->integer || tess.shader->needsNormal || tess.shader->needsLSpherical
-		|| backEnd.refdef.num_dlights ) {
-		needsNormal = qtrue;
-	} else {
-		needsNormal = qfalse;
-	}
+	/* Always copy surface normals so Direct-FX specular/Fresnel works on all world
+	   surfaces (including static VBO batches baked once on first sight) even when
+	   toggled on/off dynamically via F8. */
+	needsNormal = qtrue;
 
 	tess.vertexColorValid = qtrue;
 
@@ -467,12 +464,7 @@ void RB_SurfaceTerrain( srfTriangles_t *srf ) {
 	color     = tess.vertexColors[ vertBase ];
 	dv        = srf->verts;
 
-	if ( r_shownormals->integer || tess.shader->needsNormal || tess.shader->needsLSpherical
-		|| backEnd.refdef.num_dlights ) {
-		needsNormal = qtrue;
-	} else {
-		needsNormal = qfalse;
-	}
+	needsNormal = qtrue;
 
 	tess.vertexColorValid = qtrue;
 
@@ -602,11 +594,7 @@ void RB_SurfaceFace( srfSurfaceFace_t *surf ) {
 
 	numPoints = surf->numPoints;
 
-	needsNormal = qfalse;
-	if (r_shownormals->integer || tess.shader->needsNormal || tess.shader->needsLSpherical
-		|| backEnd.refdef.num_dlights) {
-		needsNormal = qtrue;
-	}
+	needsNormal = qtrue;
 
 	v = surf->points[0];
 
@@ -764,8 +752,7 @@ void RB_SurfaceGrid( srfGridMesh_t *cv ) {
 		texCoords = tess.texCoords[numVertexes][0];
 		color = ( unsigned char * ) &tess.vertexColors[numVertexes];
 		vDlightBits = &tess.vertexDlightBits[numVertexes];
-		needsNormal = r_shownormals->integer || tess.shader->needsNormal
-			|| tess.shader->needsLSpherical || backEnd.refdef.num_dlights;
+		needsNormal = qtrue;
 
 		for ( i = 0 ; i < rows ; i++ ) {
 			for ( j = 0 ; j < lodWidth ; j++ ) {

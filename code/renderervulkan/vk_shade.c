@@ -672,12 +672,15 @@ static qboolean VK_Program_Modules( int family, unsigned defines, VkShaderModule
 	return qtrue;
 }
 
+static cvar_t *s_vkDirectFx;
+
 qboolean VK_Shade_Init( void )
 {
 	VkShaderModuleCreateInfo info;
 	VkResult result;
 	int i;
 
+	s_vkDirectFx = ri.Cvar_Get( "r_directFx", "1", CVAR_ARCHIVE );
 	memset( vk_progModules, 0, sizeof( vk_progModules ) );
 	for ( i = 0; i < VK_SHADER_MODULE_COUNT; i++ ) {
 		memset( &info, 0, sizeof( info ) );
@@ -2926,7 +2929,35 @@ typedef struct {
 	int32_t	tcGen0;			/* constant_id 7: 0..9 or -1 */
 	int32_t	tcGen1;			/* constant_id 8: 0..9 or -1 */
 	int32_t	forceAlpha;		/* constant_id 9: 0, 1 or -1 */
+	int32_t	directFx;		/* constant_id 10: 0=off, 1=opaque, 2=additive */
 } vkShadeSpecData_t;
+
+static int VK_Shade_DirectFxMode( int family, unsigned stateBits, qboolean in2D )
+{
+	unsigned src, dst;
+
+	if ( !s_vkDirectFx ) {
+		s_vkDirectFx = ri.Cvar_Get( "r_directFx", "1", CVAR_ARCHIVE );
+	}
+	if ( !s_vkDirectFx || !s_vkDirectFx->integer || in2D ) {
+		return 0;
+	}
+	src = stateBits & VKS_SRCBLEND_BITS;
+	dst = stateBits & VKS_DSTBLEND_BITS;
+	if ( family == VK_SHADER_FAM_STAGE ) {
+		if ( src == 0 && dst == 0 ) {
+			return 1;
+		}
+		if ( dst == VKS_DSTBLEND_ONE && ( src == VKS_SRCBLEND_ONE || src == VKS_SRCBLEND_SRC_ALPHA ) ) {
+			return 2;
+		}
+		return 0;
+	}
+	if ( family == VK_SHADER_FAM_SKY ) {
+		return ( src == 0 && dst == 0 ) ? 1 : 0;
+	}
+	return 0;
+}
 
 static int VK_Shade_CanonColorGen( int g )
 {
@@ -2988,6 +3019,7 @@ static uint64_t VK_Shade_PackSpec( const vkShadeSpecData_t *s )
 	uint64_t t0 = ( s->tcGen0 >= 0 && s->tcGen0 <= 14 ) ? (uint64_t)s->tcGen0 : 15u;
 	uint64_t t1 = ( s->tcGen1 >= 0 && s->tcGen1 <= 14 ) ? (uint64_t)s->tcGen1 : 15u;
 	uint64_t fa = ( s->forceAlpha == 0 ) ? 0u : ( s->forceAlpha > 0 ) ? 1u : 3u;
+	uint64_t df = ( s->directFx >= 0 && s->directFx <= 2 ) ? (uint64_t)s->directFx : 0u;
 
 	k |= ( at << 0 );
 	k |= ( cp << 3 );
@@ -2999,6 +3031,7 @@ static uint64_t VK_Shade_PackSpec( const vkShadeSpecData_t *s )
 	k |= ( t0 << 23 );
 	k |= ( t1 << 27 );
 	k |= ( fa << 31 );
+	k |= ( df << 33 );
 	return k;
 }
 
@@ -3014,6 +3047,7 @@ static void VK_Shade_UnpackSpec( uint64_t k, vkShadeSpecData_t *s )
 	unsigned t0 = (unsigned)( ( k >> 23 ) & 15u );
 	unsigned t1 = (unsigned)( ( k >> 27 ) & 15u );
 	unsigned fa = (unsigned)( ( k >> 31 ) & 3u );
+	unsigned df = (unsigned)( ( k >> 33 ) & 3u );
 
 	s->alphaTest  = ( at == 0u ) ? 0 : ( at == 1u ) ? 1 : ( at == 2u ) ? 2 : ( at == 3u ) ? 4 : -1;
 	s->clipPlane  = ( cp == 0u ) ? 0 : ( cp == 1u ) ? 1 : -1;
@@ -3025,6 +3059,7 @@ static void VK_Shade_UnpackSpec( uint64_t k, vkShadeSpecData_t *s )
 	s->tcGen0     = ( t0 <= 14u ) ? (int32_t)t0 : -1;
 	s->tcGen1     = ( t1 <= 14u ) ? (int32_t)t1 : -1;
 	s->forceAlpha = ( fa == 0u ) ? 0 : ( fa == 1u ) ? 1 : -1;
+	s->directFx   = ( df <= 2u ) ? (int32_t)df : 0;
 }
 
 static const unsigned char *VK_Shade_LiveUboBytes( int *validBytesOut )
@@ -3081,6 +3116,7 @@ static uint64_t VK_Shade_CurrentSpecKey( int family, unsigned defines )
 	s.tcGen0 = -1;
 	s.tcGen1 = -1;
 	s.forceAlpha = -1;
+	s.directFx = 0;
 
 	cp = VK_Shade_ReadUboInt( buf, validBytes, VK_UBO_OFF_U_CLIPPLANEENABLE ) != 0 ? 1 : 0;
 	at = VK_Shade_ReadUboInt( buf, validBytes, VK_UBO_OFF_U_ALPHATEST );
@@ -3104,6 +3140,7 @@ static uint64_t VK_Shade_CurrentSpecKey( int family, unsigned defines )
 			s.acff = ( acff >= 0 && acff <= 3 ) ? acff : 0;
 		}
 		s.forceAlpha = ( VK_Shade_ReadUboFloat( buf, validBytes, VK_UBO_OFF_U_FORCEALPHA ) >= 0.0f ) ? 1 : 0;
+		s.directFx = VK_Shade_DirectFxMode( family, (unsigned)s_shade.stateBits, backEnd.in2D );
 
 		if ( !tighten ) {
 			if ( defines & VKP_RGBAGEN ) {
@@ -3125,6 +3162,9 @@ static uint64_t VK_Shade_CurrentSpecKey( int family, unsigned defines )
 	} else {
 		/* DLIGHT, SKY, SUNFLARE, SHADOW, WIRE */
 		s.clipPlane = cp;
+		if ( family == VK_SHADER_FAM_SKY ) {
+			s.directFx = VK_Shade_DirectFxMode( family, (unsigned)s_shade.stateBits, backEnd.in2D );
+		}
 	}
 
 	return VK_Shade_PackSpec( &s );
@@ -3146,8 +3186,8 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 	VkGraphicsPipelineCreateInfo info;
 	VkPipelineShaderStageCreateInfo stages[2];
 	vkShadeSpecData_t specData;
-	VkSpecializationMapEntry vertSpecEntries[8];
-	VkSpecializationMapEntry fragSpecEntries[4];
+	VkSpecializationMapEntry vertSpecEntries[9];
+	VkSpecializationMapEntry fragSpecEntries[5];
 	VkSpecializationInfo vertSpecInfo;
 	VkSpecializationInfo fragSpecInfo;
 	uint32_t vertSpecCount = 0;
@@ -3338,21 +3378,23 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 	memset( &vertSpecInfo, 0, sizeof( vertSpecInfo ) );
 	memset( &fragSpecInfo, 0, sizeof( fragSpecInfo ) );
 	if ( family == VK_SHADER_FAM_STAGE ) {
-		vertSpecEntries[0].constantID = 1; vertSpecEntries[0].offset = offsetof( vkShadeSpecData_t, clipPlane );  vertSpecEntries[0].size = sizeof( int32_t );
-		vertSpecEntries[1].constantID = 2; vertSpecEntries[1].offset = offsetof( vkShadeSpecData_t, fogMode );    vertSpecEntries[1].size = sizeof( int32_t );
-		vertSpecEntries[2].constantID = 4; vertSpecEntries[2].offset = offsetof( vkShadeSpecData_t, colorGen );   vertSpecEntries[2].size = sizeof( int32_t );
-		vertSpecEntries[3].constantID = 5; vertSpecEntries[3].offset = offsetof( vkShadeSpecData_t, alphaGen );   vertSpecEntries[3].size = sizeof( int32_t );
-		vertSpecEntries[4].constantID = 6; vertSpecEntries[4].offset = offsetof( vkShadeSpecData_t, acff );       vertSpecEntries[4].size = sizeof( int32_t );
-		vertSpecEntries[5].constantID = 7; vertSpecEntries[5].offset = offsetof( vkShadeSpecData_t, tcGen0 );     vertSpecEntries[5].size = sizeof( int32_t );
-		vertSpecEntries[6].constantID = 8; vertSpecEntries[6].offset = offsetof( vkShadeSpecData_t, tcGen1 );     vertSpecEntries[6].size = sizeof( int32_t );
-		vertSpecEntries[7].constantID = 9; vertSpecEntries[7].offset = offsetof( vkShadeSpecData_t, forceAlpha ); vertSpecEntries[7].size = sizeof( int32_t );
-		vertSpecCount = 8;
+		vertSpecEntries[0].constantID = 1;  vertSpecEntries[0].offset = offsetof( vkShadeSpecData_t, clipPlane );  vertSpecEntries[0].size = sizeof( int32_t );
+		vertSpecEntries[1].constantID = 2;  vertSpecEntries[1].offset = offsetof( vkShadeSpecData_t, fogMode );    vertSpecEntries[1].size = sizeof( int32_t );
+		vertSpecEntries[2].constantID = 4;  vertSpecEntries[2].offset = offsetof( vkShadeSpecData_t, colorGen );   vertSpecEntries[2].size = sizeof( int32_t );
+		vertSpecEntries[3].constantID = 5;  vertSpecEntries[3].offset = offsetof( vkShadeSpecData_t, alphaGen );   vertSpecEntries[3].size = sizeof( int32_t );
+		vertSpecEntries[4].constantID = 6;  vertSpecEntries[4].offset = offsetof( vkShadeSpecData_t, acff );       vertSpecEntries[4].size = sizeof( int32_t );
+		vertSpecEntries[5].constantID = 7;  vertSpecEntries[5].offset = offsetof( vkShadeSpecData_t, tcGen0 );     vertSpecEntries[5].size = sizeof( int32_t );
+		vertSpecEntries[6].constantID = 8;  vertSpecEntries[6].offset = offsetof( vkShadeSpecData_t, tcGen1 );     vertSpecEntries[6].size = sizeof( int32_t );
+		vertSpecEntries[7].constantID = 9;  vertSpecEntries[7].offset = offsetof( vkShadeSpecData_t, forceAlpha ); vertSpecEntries[7].size = sizeof( int32_t );
+		vertSpecEntries[8].constantID = 10; vertSpecEntries[8].offset = offsetof( vkShadeSpecData_t, directFx );   vertSpecEntries[8].size = sizeof( int32_t );
+		vertSpecCount = 9;
 
-		fragSpecEntries[0].constantID = 0; fragSpecEntries[0].offset = offsetof( vkShadeSpecData_t, alphaTest );  fragSpecEntries[0].size = sizeof( int32_t );
-		fragSpecEntries[1].constantID = 1; fragSpecEntries[1].offset = offsetof( vkShadeSpecData_t, clipPlane );  fragSpecEntries[1].size = sizeof( int32_t );
-		fragSpecEntries[2].constantID = 2; fragSpecEntries[2].offset = offsetof( vkShadeSpecData_t, fogMode );    fragSpecEntries[2].size = sizeof( int32_t );
-		fragSpecEntries[3].constantID = 3; fragSpecEntries[3].offset = offsetof( vkShadeSpecData_t, flatMode );   fragSpecEntries[3].size = sizeof( int32_t );
-		fragSpecCount = 4;
+		fragSpecEntries[0].constantID = 0;  fragSpecEntries[0].offset = offsetof( vkShadeSpecData_t, alphaTest );  fragSpecEntries[0].size = sizeof( int32_t );
+		fragSpecEntries[1].constantID = 1;  fragSpecEntries[1].offset = offsetof( vkShadeSpecData_t, clipPlane );  fragSpecEntries[1].size = sizeof( int32_t );
+		fragSpecEntries[2].constantID = 2;  fragSpecEntries[2].offset = offsetof( vkShadeSpecData_t, fogMode );    fragSpecEntries[2].size = sizeof( int32_t );
+		fragSpecEntries[3].constantID = 3;  fragSpecEntries[3].offset = offsetof( vkShadeSpecData_t, flatMode );   fragSpecEntries[3].size = sizeof( int32_t );
+		fragSpecEntries[4].constantID = 10; fragSpecEntries[4].offset = offsetof( vkShadeSpecData_t, directFx );   fragSpecEntries[4].size = sizeof( int32_t );
+		fragSpecCount = 5;
 	} else if ( family == VK_SHADER_FAM_2D ) {
 		fragSpecEntries[0].constantID = 0; fragSpecEntries[0].offset = offsetof( vkShadeSpecData_t, alphaTest );  fragSpecEntries[0].size = sizeof( int32_t );
 		fragSpecCount = 1;
@@ -3361,6 +3403,12 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 		vertSpecCount = 1;
 		fragSpecEntries[0].constantID = 0; fragSpecEntries[0].offset = offsetof( vkShadeSpecData_t, alphaTest );  fragSpecEntries[0].size = sizeof( int32_t );
 		fragSpecEntries[1].constantID = 1; fragSpecEntries[1].offset = offsetof( vkShadeSpecData_t, clipPlane );  fragSpecEntries[1].size = sizeof( int32_t );
+		fragSpecCount = 2;
+	} else if ( family == VK_SHADER_FAM_SKY ) {
+		vertSpecEntries[0].constantID = 1;  vertSpecEntries[0].offset = offsetof( vkShadeSpecData_t, clipPlane );  vertSpecEntries[0].size = sizeof( int32_t );
+		vertSpecCount = 1;
+		fragSpecEntries[0].constantID = 1;  fragSpecEntries[0].offset = offsetof( vkShadeSpecData_t, clipPlane );  fragSpecEntries[0].size = sizeof( int32_t );
+		fragSpecEntries[1].constantID = 10; fragSpecEntries[1].offset = offsetof( vkShadeSpecData_t, directFx );   fragSpecEntries[1].size = sizeof( int32_t );
 		fragSpecCount = 2;
 	} else {
 		vertSpecEntries[0].constantID = 1; vertSpecEntries[0].offset = offsetof( vkShadeSpecData_t, clipPlane );  vertSpecEntries[0].size = sizeof( int32_t );
@@ -4577,8 +4625,8 @@ static void VK_Shade_BuildNote( const char *shader, unsigned stateBits, int fami
 								unsigned defines, long long usec )
 { s_warmNewPipelines++; }
 
-static uint64_t VK_Shade_WarmSpecKey( const shaderStage_t *pStage, unsigned defines,
-									  qboolean isLightmappedMT, qboolean forceAlpha )
+static uint64_t VK_Shade_WarmSpecKey( const shaderStage_t *pStage, unsigned stateBits,
+									  unsigned defines, qboolean isLightmappedMT, qboolean forceAlpha )
 {
 	vkShadeSpecData_t	s;
 	qboolean			cpuColor = VK_StageNeedsCPUColor( pStage );
@@ -4596,6 +4644,7 @@ static uint64_t VK_Shade_WarmSpecKey( const shaderStage_t *pStage, unsigned defi
 	s.tcGen0 = -1;
 	s.tcGen1 = -1;
 	s.forceAlpha = forceAlpha ? 1 : 0;
+	s.directFx = VK_Shade_DirectFxMode( VK_Family_Of( defines ), stateBits, qfalse );
 
 	if ( d & VKP_RGBAGEN ) {
 		if ( isLightmappedMT ) {
@@ -4689,10 +4738,10 @@ static void VK_Shade_WarmStageList( const shader_t *shader, shaderStage_t *const
 
 		VK_Shade_WarmKey( shader->name, pStage->stateBits, defines, shader->cullType,
 						  shader->polygonOffset, VK_IMM_TRIANGLES,
-						  VK_Shade_WarmSpecKey( pStage, defines, qfalse, qfalse ) );
+						  VK_Shade_WarmSpecKey( pStage, pStage->stateBits, defines, qfalse, qfalse ) );
 		VK_Shade_WarmKey( shader->name, VK_Shade_WarmFadeBits( pStage->stateBits ), defines,
 						  shader->cullType, shader->polygonOffset, VK_IMM_TRIANGLES,
-						  VK_Shade_WarmSpecKey( pStage, defines, qfalse, qtrue ) );
+						  VK_Shade_WarmSpecKey( pStage, VK_Shade_WarmFadeBits( pStage->stateBits ), defines, qfalse, qtrue ) );
 	}
 }
 
@@ -4728,17 +4777,17 @@ static void VK_Shade_WarmShader( const shader_t *shader )
 				VK_Shade_WarmKey( shader->name, VKS_DEPTHMASK_TRUE,
 								  mtDefines, shader->cullType,
 								  shader->polygonOffset, VK_IMM_TRIANGLES,
-								  VK_Shade_WarmSpecKey( pStage, mtDefines, qtrue, qfalse ) );
+								  VK_Shade_WarmSpecKey( pStage, VKS_DEPTHMASK_TRUE, mtDefines, qtrue, qfalse ) );
 			}
 			continue;
 		}
 
 		VK_Shade_WarmKey( shader->name, pStage->stateBits, defines, shader->cullType,
 						  shader->polygonOffset, VK_IMM_TRIANGLES,
-						  VK_Shade_WarmSpecKey( pStage, defines, qfalse, qfalse ) );
+						  VK_Shade_WarmSpecKey( pStage, pStage->stateBits, defines, qfalse, qfalse ) );
 		VK_Shade_WarmKey( shader->name, VK_Shade_WarmFadeBits( pStage->stateBits ), defines,
 						  shader->cullType, shader->polygonOffset, VK_IMM_TRIANGLES,
-						  VK_Shade_WarmSpecKey( pStage, defines, qfalse, qtrue ) );
+						  VK_Shade_WarmSpecKey( pStage, VK_Shade_WarmFadeBits( pStage->stateBits ), defines, qfalse, qtrue ) );
 	}
 
 	/* RB_StageIteratorGeneric swaps in these lists when the surface has a fog

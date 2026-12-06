@@ -9,6 +9,7 @@ layout(constant_id = 0) const int k_AlphaTest = -1;
 layout(constant_id = 1) const int k_ClipPlane = -1;
 layout(constant_id = 2) const int k_FogMode   = -1;
 layout(constant_id = 3) const int k_FlatMode  = -1;
+layout(constant_id = 10) const int k_DirectFx = 0;
 
 layout(location = 4) in float v_ClipDist;
 
@@ -18,6 +19,7 @@ layout(location = 3) in float v_FogDepth;
 #ifdef VKP_LIGHTMAP
 layout(location = 5) in vec2 v_TexCoord1;
 #endif
+layout(location = 6) in mediump float v_FxSpec;
 
 layout(location = 0) out mediump vec4 fragColor;
 
@@ -28,6 +30,17 @@ void main()
 	}
 	mediump vec4 t0 = texture(u_Tex0, v_TexCoord0);
 	mediump vec4 c = t0 * v_Color;
+
+	/* Screen-space micro-relief derivatives evaluated in uniform control flow
+	   before any alpha-test discard (single-cycle fdx/fdy on VideoCore VII, 0 TMU fetches). */
+	mediump float fxTexRG = 0.0;
+	mediump float fxGx = 0.0;
+	mediump float fxGy = 0.0;
+	if (k_DirectFx == 1) {
+		fxTexRG = t0.r + t0.g;
+		fxGx = dFdx(fxTexRG);
+		fxGy = dFdy(fxTexRG);
+	}
 
 #ifdef VKP_LIGHTMAP
 	mediump vec4 t1 = texture(u_Tex1, v_TexCoord1);
@@ -59,11 +72,32 @@ void main()
 		c.rgb = vec3(1.0, 0.0, 0.0);
 	} else if (flatMode == 2) {
 		c.rgb = v_Color.rgb;
+	} else if (k_DirectFx == 1) {
+		/* Zero-FBO Direct-FX: ultra-lean micro-relief + crevice AO + light-gated
+		   Blinn-Phong specular & Fresnel rim (single-pass TBDR, 4-thread QPU). */
+		mediump float relief = clamp(1.0 + fxGx * 0.35 - fxGy * 0.65 - (abs(fxGx) + abs(fxGy)) * 0.20, 0.78, 1.22);
+#ifdef VKP_LIGHTMAP
+		mediump vec3 lightCol = t1.rgb * v_Color.rgb;
+#else
+		mediump vec3 lightCol = v_Color.rgb;
+#endif
+		mediump float specTerm = v_FxSpec * (0.25 + 0.375 * fxTexRG);
+		c.rgb = c.rgb * relief + lightCol * specTerm;
+	} else if (k_DirectFx == 2) {
+		/* Additive glow / volumetric beams: gentle luminous boost without S-curve clipping. */
+		c.rgb *= 1.15;
 	}
 
 	int fogMode = (k_FogMode >= 0) ? k_FogMode : u_FogMode;
 	if (fogMode == 2) {
 		c.rgb = VK_FixedFog(c.rgb, v_FogDepth);
+	}
+
+	if (k_DirectFx == 1 && flatMode == 0) {
+		/* Hue-preserving scalar filmic S-curve (exact smoothstep(v)/v ratio, 0 divisions). */
+		mediump float cl = clamp(max(c.r, max(c.g, c.b)), 0.0, 1.0);
+		mediump float sc = 1.0 + 0.28 * (cl * (3.0 - (cl + cl)) - 1.0);
+		c.rgb *= sc;
 	}
 
 	fragColor = c;

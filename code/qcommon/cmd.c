@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
+#include "ef2_defaults.h"
 
 #define	MAX_CMD_BUFFER  128*1024
 #define	MAX_CMD_LINE	8192 
@@ -221,6 +222,13 @@ void Cmd_Exec_f( void ) {
 	COM_DefaultExtension( filename, sizeof( filename ), ".cfg" );
 	FS_ReadFile( filename, &f.v);
 	if (!f.c) {
+#ifndef DEDICATED
+		if ( !Q_stricmp( filename, "global/defaultcontrols.cfg" ) ) {
+			Com_Printf( "execing built-in OpenHazard2 standard controls\n" );
+			Cbuf_InsertText( "unbindall\n" EF2_DEFAULT_BIND_COMMANDS );
+			return;
+		}
+#endif
 		Com_Printf ("couldn't exec %s\n", filename);
 		return;
 	}

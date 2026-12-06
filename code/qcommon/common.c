@@ -1500,10 +1500,15 @@ void Com_Init( char *commandLine ) {
    player, and the seed bump is the only way an install that archived seed 11
    receives it. */
 /* 13: frame pacing. */
-#define PORT_DEFAULTS_SEED 13
+/* 14: OpenHazard2 modern standard PC FPS controls (WASD, CTRL/C crouch, E use, R reload, F8 Direct-FX toggle) + tear-free MAILBOX VSync default. */
+#define PORT_DEFAULTS_SEED 14
 	Cvar_Get( "port_defaultsSeed", "0", CVAR_ARCHIVE );
 	if ( Cvar_VariableIntegerValue( "port_defaultsSeed" ) < PORT_DEFAULTS_SEED )
 	{
+#ifndef DEDICATED
+		/* Clear legacy 2003 keybindings (e.g. E=+right, CTRL=+attackright, V=+reload) before seeding modern standards. */
+		Cbuf_AddText( "unbindall\n" );
+#endif
 		Cbuf_AddText( EF2_DEFAULT_COMMANDS );
 		/* these rows are the port's own defaults, so a pak `setd' may not outrank them
 		   and the renderer's registration may not reset them */

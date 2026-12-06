@@ -84,56 +84,60 @@ root, for more details.
 /* The bind rows are their own block so the engine can replay them alone: the one
    fault that leaves a boot bindless is a config that carried cvars and no binds,
    and that repair needs the binds, not the cvar pins. */
+/* Modern standard PC FPS bindings (WASD, CTRL/C crouch, E use, R reload, F/N nightvision,
+   F8 Direct-FX Classic/Enhanced toggle) + full gamepad defaults. */
 #define EF2_DEFAULT_BIND_COMMANDS \
-	"bind UPARROW \"+forward\"\n" \
 	"bind w \"+forward\"\n" \
-	"bind DOWNARROW \"+back\"\n" \
+	"bind UPARROW \"+forward\"\n" \
 	"bind s \"+back\"\n" \
+	"bind DOWNARROW \"+back\"\n" \
 	"bind a \"+moveleft\"\n" \
 	"bind LEFTARROW \"+moveleft\"\n" \
 	"bind d \"+moveright\"\n" \
 	"bind RIGHTARROW \"+moveright\"\n" \
 	"bind SPACE \"+moveup\"\n" \
+	"bind CTRL \"+movedown\"\n" \
 	"bind c \"+movedown\"\n" \
-	"bind ALT \"+strafe\"\n" \
 	"bind SHIFT \"+speed\"\n" \
-	"bind q \"+left\"\n" \
-	"bind e \"+right\"\n" \
-	"bind DEL \"+lookdown\"\n" \
-	"bind PGDN \"+lookup\"\n" \
-	"bind END \"centerview\"\n" \
-	"bind f \"+leanleft\"\n" \
-	"bind g \"+leanright\"\n" \
+	"bind ALT \"+strafe\"\n" \
+	"bind e \"+use\"\n" \
+	"bind MOUSE3 \"+use\"\n" \
+	"bind r \"+reload\"\n" \
+	"bind f \"nightvision\"\n" \
+	"bind n \"nightvision\"\n" \
+	"bind q \"+leanleft\"\n" \
+	"bind x \"+leanright\"\n" \
+	"bind g \"+droprune\"\n" \
+	"bind h \"+holster\"\n" \
+	"bind = \"+holster\"\n" \
 	"bind 1 \"warpinv 1\"\n" \
 	"bind 2 \"warpinv 2\"\n" \
 	"bind 3 \"warpinv 3\"\n" \
 	"bind 4 \"warpinv 4\"\n" \
 	"bind 5 \"warpinv 5\"\n" \
 	"bind 6 \"warpinv 6\"\n" \
-	"bind = \"+holster\"\n" \
-	"bind r \"+droprune\"\n" \
-	"bind n \"nightvision\"\n" \
 	"bind MWHEELUP \"previnv\"\n" \
 	"bind MWHEELDOWN \"nextinv\"\n" \
 	"bind MOUSE1 \"+attackleft\"\n" \
 	"bind MOUSE2 \"+attackright\"\n" \
-	"bind CTRL \"+attackright\"\n" \
-	"bind v \"+reload\"\n" \
-	"bind MOUSE3 \"+use\"\n" \
-	"bind x \"+use\"\n" \
+	"bind TAB \"+objectives_score\"\n" \
 	"bind PAUSE \"pause\"\n" \
 	"bind ESCAPE \"togglemenu\"\n" \
 	"bind ` \"toggleconsole\"\n" \
 	"bind ~ \"toggleconsole\"\n" \
-	"bind TAB \"+objectives_score\"\n" \
 	"bind F1 \"vote y\"\n" \
 	"bind F2 \"vote n\"\n" \
 	"bind F3 \"taunt 1\"\n" \
 	"bind F4 \"taunt 2\"\n" \
+	"bind F5 \"ui_quicksave\"\n" \
 	"bind F6 \"ui_quicksave\"\n" \
+	"bind F8 \"oh2_directfx_toggle\"\n" \
 	"bind F9 \"ui_quickload\"\n" \
 	"bind F11 \"screenshot\"\n" \
+	"bind F12 \"screenshot\"\n" \
+	"bind t \"messagemode\"\n" \
 	"bind enter \"messagemode\"\n" \
+	"bind u \"teammessagemode\"\n" \
 	"bind ' \"teammessagemode\"\n" \
 	"bind PAD0_LEFTSTICK_UP \"+forward\"\n" \
 	"bind PAD0_LEFTSTICK_DOWN \"+back\"\n" \
@@ -188,7 +192,7 @@ root, for more details.
 	"set mp_warmUpTime 10\n" \
 	"set mp_minPlayers 0\n" \
 	"set sv_maxclients 8\n" \
-	"set r_swapInterval 0\n" \
+	"set r_swapInterval 1\n" \
 	"set in_joystick 1\n" \
 	"set in_joystickUseAnalog 1\n" \
 	"set joy_threshold 0.15\n" \
@@ -228,6 +232,6 @@ root, for more details.
    1920x1200 replaced its 1280x720.  r_swapInterval stays: the compositor owns
    the present. */
 #define EF2_DEFAULT_COMMANDS EF2_DEFAULT_BIND_COMMANDS EF2_DEFAULT_CVAR_COMMANDS
-#define EF2_DEFAULT_BIND_COUNT 74
+#define EF2_DEFAULT_BIND_COUNT 76
 
 #endif
