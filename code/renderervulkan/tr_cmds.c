@@ -118,6 +118,39 @@ static rbFrame_t		rb_frames[SMP_FRAMES];
 static rbFrame_t		*rb_activeFrame = NULL;
 static int				rb_frameCount = 0;
 static int				rb_issueRows = 0;
+
+vkProf_t				vkProf;
+static cvar_t			*r_vkProf;
+
+void VK_Prof_FrameTick( void )
+{
+	if ( !r_vkProf ) {
+		r_vkProf = ri.Cvar_Get( "r_vkProf", "0", 0 );
+	}
+	vkProf.enabled = ( r_vkProf && r_vkProf->integer != 0 ) ? 1 : 0;
+	if ( !vkProf.enabled ) {
+		return;
+	}
+	vkProf.frames++;
+	if ( vkProf.frames >= 60 ) {
+		double f = (double)vkProf.frames;
+		double us = f * 1000.0;
+		ri.Printf( PRINT_ALL,
+			"[VK:prof] fence=%.2f acq=%.2f beg=%.2f 3d=%.2f (stat=%.2f pack=%.2f uni=%.2f ubo=%.2f bind=%.2f) 2d=%.2f end=%.2f sub=%.2f pres=%.2f ms | "
+			"draws3d=%.0f (stat=%.0f strm=%.0f) draws2d=%.0f v=%.0f tri=%.0f ubo=%.0f/%.0f pipe=%.0f set=%.0f rew=%.0f\n",
+			vkProf.fenceUs / us, vkProf.acquireUs / us, vkProf.beginPassUs / us,
+			vkProf.draw3DUs / us,
+			vkProf.staticBatchUs / us, vkProf.streamPackUs / us, vkProf.stageUniUs / us,
+			vkProf.uboWriteUs / us, vkProf.shadeBindUs / us,
+			vkProf.draw2DUs / us, vkProf.endPassUs / us, vkProf.submitUs / us, vkProf.presentUs / us,
+			vkProf.draws3D / f, vkProf.staticBatches / f, vkProf.streamBatches / f,
+			vkProf.draws2D / f, vkProf.verts3D / f, vkProf.tris3D / f,
+			vkProf.uboSlices / f, vkProf.uboReused / f,
+			vkProf.pipeBinds / f, vkProf.setBinds / f, vkProf.setRewrites / f );
+		memset( &vkProf, 0, sizeof( vkProf ) );
+		vkProf.enabled = 1;
+	}
+}
 static qboolean			rb_inlineFallback;
 
 /* walk time, accumulated by whichever thread walked: backEnd.backEndMsec was only ever zeroed and read, so the fps row's be= was
@@ -353,14 +386,14 @@ void RB_ExecuteRenderCommands( const void *data )
 
 		switch ( op ) {
 		case RC_VK_BEGIN:
+		{
+			long long pt0 = 0;
 			cmds += PAD( sizeof( int ), sizeof( void * ) );
-			/* Begin owns the fence wait and the acquire, each timed at its own
-			   site; timing it here as well charged both to open and made the
-			   row's accounting error negative -- the split only sums if no
-			   bucket contains another. */
+			if ( vkProf.enabled ) pt0 = BE_Microseconds64();
 			if ( !VK_Frame_Begin( slot ) ) {
 				goto abandoned;
 			}
+			if ( vkProf.enabled ) { long long pt1 = BE_Microseconds64(); vkProf.fenceUs += pt1 - pt0; pt0 = pt1; }
 			{
 
 				if ( !VK_Frame_Acquire( slot ) ) {
@@ -370,6 +403,7 @@ void RB_ExecuteRenderCommands( const void *data )
 					VK_Frame_Abandon( slot );
 					goto abandoned;
 				}
+				if ( vkProf.enabled ) { long long pt1 = BE_Microseconds64(); vkProf.acquireUs += pt1 - pt0; pt0 = pt1; }
 
 				RB_FrameOpen( slot );
 				if ( !VK_Frame_RecordBegin( slot ) ) {
@@ -377,9 +411,11 @@ void RB_ExecuteRenderCommands( const void *data )
 					VK_Frame_Abandon( slot );
 					goto abandoned;
 				}
+				if ( vkProf.enabled ) { vkProf.beginPassUs += BE_Microseconds64() - pt0; }
 			}
 			passOpen = qtrue;
 			break;
+		}
 
 		case RC_2D_SET_WINDOW:
 		{
@@ -538,16 +574,19 @@ void RB_ExecuteRenderCommands( const void *data )
 		}
 
 		case RC_VK_PRESENT:
+		{
+			long long pt0 = 0;
 			cmds += PAD( sizeof( int ), sizeof( void * ) );
 			{
-
+				if ( vkProf.enabled ) pt0 = BE_Microseconds64();
 				RB_2D_Flush();
-
+				if ( vkProf.enabled ) { long long pt1 = BE_Microseconds64(); vkProf.draw2DUs += pt1 - pt0; pt0 = pt1; }
 
 				{
 
 					VK_Frame_RecordEnd( slot );
 				}
+				if ( vkProf.enabled ) { long long pt1 = BE_Microseconds64(); vkProf.endPassUs += pt1 - pt0; pt0 = pt1; }
 				passOpen = qfalse;
 				{
 
@@ -555,6 +594,7 @@ void RB_ExecuteRenderCommands( const void *data )
 						goto abandoned;
 					}
 				}
+				if ( vkProf.enabled ) { long long pt1 = BE_Microseconds64(); vkProf.submitUs += pt1 - pt0; pt0 = pt1; }
 				{
 
 					/* the thumbnail is read while this frame is still ours: past
@@ -569,6 +609,8 @@ void RB_ExecuteRenderCommands( const void *data )
 						goto abandoned;
 					}
 				}
+				if ( vkProf.enabled ) { vkProf.presentUs += BE_Microseconds64() - pt0; }
+				VK_Prof_FrameTick();
 
 				/* the presented image is the composited result: sampling it here is
 				   what separates "the dome drew" from "the dome is on screen" */
@@ -576,14 +618,23 @@ void RB_ExecuteRenderCommands( const void *data )
 			/* Anything after the present belongs to the next pass, not this one. */
 			inFrame = qfalse;
 			break;
+		}
 
 		case RC_DRAW_SURFS:
+		{
+			long long pt0 = vkProf.enabled ? BE_Microseconds64() : 0;
 			cmds = RB_DrawSurfs( cmds );
+			if ( vkProf.enabled ) vkProf.draw3DUs += BE_Microseconds64() - pt0;
 			break;
+		}
 
 		case RC_SPRITE_SURFS:
+		{
+			long long pt0 = vkProf.enabled ? BE_Microseconds64() : 0;
 			cmds = RB_SpriteSurfs( cmds );
+			if ( vkProf.enabled ) vkProf.draw3DUs += BE_Microseconds64() - pt0;
 			break;
+		}
 
 		case RC_END_OF_LIST:
 		default:

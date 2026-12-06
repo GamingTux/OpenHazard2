@@ -23,9 +23,11 @@ Usage: glslangValidator and spirv-dis must be on PATH.
        python3 app/src/main/cpp/tools/build_vk_spirv.py    (from the repository root)
 """
 
+import ctypes
 import hashlib
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -261,10 +263,13 @@ def splice(path):
             body = re.sub(r"\bGLP_", "VKP_", body)
             text = text.replace(marker, body)
     # every sampler the program ends up with takes its fixed binding, whether
-    # the program declared it or the shared library did
-    for name, binding in (("u_Tex0", 1), ("u_Tex1", 2), ("u_WaveTable", 3)):
-        text = re.sub(r"^\s*uniform\s+sampler2D\s+%s\s*;" % name,
-                      "layout(set = 0, binding = %d) uniform sampler2D %s;" % (binding, name),
+    # the program declared it or the shared library did.  u_Tex0/u_Tex1 carry
+    # 8-bit colour/lightmap data so mediump unlocks native FP16 TMU fetches on
+    # VideoCore VII / TBDR GPUs while UVs stay full highp; u_WaveTable stays
+    # highp R32F for exact trigonometric wave lookups.
+    for name, binding, prec in (("u_Tex0", 1, "mediump "), ("u_Tex1", 2, "mediump "), ("u_WaveTable", 3, "highp ")):
+        text = re.sub(r"^\s*uniform\s+(?:(?:highp|mediump|lowp)\s+)?sampler2D\s+%s\s*;" % name,
+                      "layout(set = 0, binding = %d) uniform %ssampler2D %s;" % (binding, prec, name),
                       text, flags=re.M)
     # the block has to stand ahead of every use, so it goes in at the top of
     # the program rather than at a marker
@@ -278,17 +283,93 @@ def splice(path):
     return "\n".join(lines)
 
 
-def glslang(source_path, out_path, defines, stage):
-    cmd = ["glslangValidator", "-V", "--target-env", "vulkan1.0", "-o", out_path]
+_SHADERC = None
+
+
+def _get_shaderc():
+    global _SHADERC
+    if _SHADERC is not None:
+        return _SHADERC
+    for soname in ("libshaderc.so.1", "libshaderc_shared.so.1", "libshaderc.so"):
+        try:
+            lib = ctypes.CDLL(soname)
+            break
+        except OSError:
+            lib = None
+    if lib is None:
+        return None
+    lib.shaderc_compiler_initialize.restype = ctypes.c_void_p
+    lib.shaderc_compiler_release.argtypes = [ctypes.c_void_p]
+    lib.shaderc_compile_options_initialize.restype = ctypes.c_void_p
+    lib.shaderc_compile_options_release.argtypes = [ctypes.c_void_p]
+    lib.shaderc_compile_options_set_optimization_level.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.shaderc_compile_options_set_target_env.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
+    lib.shaderc_compile_options_add_macro_definition.argtypes = [
+        ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t,
+    ]
+    lib.shaderc_compile_into_spv.argtypes = [
+        ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int,
+        ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p,
+    ]
+    lib.shaderc_compile_into_spv.restype = ctypes.c_void_p
+    lib.shaderc_result_get_compilation_status.argtypes = [ctypes.c_void_p]
+    lib.shaderc_result_get_compilation_status.restype = ctypes.c_int
+    lib.shaderc_result_get_length.argtypes = [ctypes.c_void_p]
+    lib.shaderc_result_get_length.restype = ctypes.c_size_t
+    lib.shaderc_result_get_bytes.argtypes = [ctypes.c_void_p]
+    lib.shaderc_result_get_bytes.restype = ctypes.c_void_p
+    lib.shaderc_result_get_error_message.argtypes = [ctypes.c_void_p]
+    lib.shaderc_result_get_error_message.restype = ctypes.c_char_p
+    lib.shaderc_result_release.argtypes = [ctypes.c_void_p]
+    _SHADERC = (lib, lib.shaderc_compiler_initialize())
+    return _SHADERC
+
+
+def _shaderc_compile(source_path, out_path, defines, stage, opt_level=2):
+    sc = _get_shaderc()
+    if sc is None:
+        raise SystemExit("build_vk_spirv: neither glslangValidator nor libshaderc.so.1 found")
+    lib, comp = sc
+    src = open(source_path, "rb").read()
+    kind = 0 if stage == "vert" else 1
+    opts = lib.shaderc_compile_options_initialize()
+    lib.shaderc_compile_options_set_target_env(opts, 0, 1 << 22)  # Vulkan 1.0
+    lib.shaderc_compile_options_set_optimization_level(opts, opt_level)
     for bit, name in VKP_NAMES:
         if defines & bit:
-            cmd += ["-D%s=1" % name]
-    cmd.append(source_path)
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        sys.stderr.write(r.stdout + r.stderr)
+            nb = name.encode()
+            lib.shaderc_compile_options_add_macro_definition(opts, nb, len(nb), b"1", 1)
+    fn = os.path.basename(source_path).encode()
+    res = lib.shaderc_compile_into_spv(comp, src, len(src), kind, fn, b"main", opts)
+    status = lib.shaderc_result_get_compilation_status(res)
+    if status != 0:
+        err = lib.shaderc_result_get_error_message(res).decode(errors="replace")
+        lib.shaderc_result_release(res)
+        lib.shaderc_compile_options_release(opts)
+        sys.stderr.write(err + "\n")
         raise SystemExit("build_vk_spirv: %s (defines 0x%x) failed" % (source_path, defines))
-    return open(out_path, "rb").read()
+    n = lib.shaderc_result_get_length(res)
+    data = ctypes.string_at(lib.shaderc_result_get_bytes(res), n)
+    lib.shaderc_result_release(res)
+    lib.shaderc_compile_options_release(opts)
+    with open(out_path, "wb") as fh:
+        fh.write(data)
+    return data
+
+
+def glslang(source_path, out_path, defines, stage, opt_level=2):
+    if shutil.which("glslangValidator"):
+        cmd = ["glslangValidator", "-V", "--target-env", "vulkan1.0", "-o", out_path]
+        for bit, name in VKP_NAMES:
+            if defines & bit:
+                cmd += ["-D%s=1" % name]
+        cmd.append(source_path)
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.stderr.write(r.stdout + r.stderr)
+            raise SystemExit("build_vk_spirv: %s (defines 0x%x) failed" % (source_path, defines))
+        return open(out_path, "rb").read()
+    return _shaderc_compile(source_path, out_path, defines, stage, opt_level=opt_level)
 
 
 FIXED = ("vk_pos.vert", "vk_flat.frag", "vk_tess.vert", "vk_tess.frag")
@@ -320,7 +401,8 @@ def write_fixed():
     """the four fixed programs, in the header the 2D and first-light paths load"""
     blocks = []
     for src in FIXED:
-        code = glslang(os.path.join(GLSL, src), "/tmp/vk_glsl/%s" % src.replace(".", "_"), 0, "frag")
+        stage = "vert" if src.endswith(".vert") else "frag"
+        code = glslang(os.path.join(GLSL, src), "/tmp/vk_glsl/%s" % src.replace(".", "_"), 0, stage)
         stem = src[len("vk_"):].replace(".", "_")
         guard = "VK_SHADER_%s_H" % stem.upper()
         words = struct.unpack("<%dI" % (len(code) // 4), code)
@@ -344,20 +426,29 @@ def write_fixed():
 
 
 def block_offsets(spv):
-    """member offsets and names of the std140 block, out of the disassembly.
+    """member offsets and names of the std140 block, out of the SPIR-V binary.
 
-    OpMemberDecorate %block <i> Offset <n> gives the offset, and
-    OpMemberName %block <i> "u_X" gives the name, so the two together are the
-    layout the CPU side has to pack against.
+    OpMemberName (opcode 6) gives the member name and OpMemberDecorate
+    (opcode 72, decoration Offset=35) gives its byte offset directly from the
+    binary word stream (zero dependency on external spirv-dis).
     """
-    dis = subprocess.run(["spirv-dis", spv], capture_output=True, text=True).stdout
+    data = open(spv, "rb").read()
+    words = struct.unpack("<%dI" % (len(data) // 4), data)
     offsets = {}
     names = {}
-    for m in re.finditer(r"OpMemberName\s+%(\w+)\s+(\d+)\s+\"(\w+)\"", dis):
-        names[(m.group(1), int(m.group(2)))] = m.group(3)
-    for m in re.finditer(r"OpMemberDecorate\s+%(\w+)\s+(\d+)\s+Offset\s+(\d+)", dis):
-        key = (m.group(1), int(m.group(2)))
-        offsets[key] = (names.get(key, "member%d" % key[1]), int(m.group(3)))
+    i = 5
+    while i < len(words):
+        wc = words[i] >> 16
+        op = words[i] & 0xffff
+        if wc == 0:
+            break
+        if op == 6 and wc >= 4:  # OpMemberName
+            sid, mid = words[i + 1], words[i + 2]
+            raw = struct.pack("<%dI" % (wc - 3), *words[i + 3:i + wc]).split(b"\0", 1)[0].decode()
+            names[(sid, mid)] = raw
+        elif op == 72 and wc >= 5 and words[i + 3] == 35:  # OpMemberDecorate Offset
+            offsets[(words[i + 1], words[i + 2])] = words[i + 4]
+        i += wc
     # one block owns them all: take the struct with the most decorated members
     best = None
     for (sid, _mid) in offsets:
@@ -367,7 +458,8 @@ def block_offsets(spv):
     if best is None:
         raise SystemExit("build_vk_spirv: no std140 block found in the SPIR-V")
     sid = best[0]
-    rows = [(mid, offsets[(sid, mid)]) for (s, mid) in offsets if s == sid]
+    rows = [(mid, (names.get((sid, mid), "member%d" % mid), offsets[(sid, mid)]))
+            for (s, mid) in offsets if s == sid]
     rows.sort()
     return [r for _m, r in rows]
 
@@ -414,7 +506,10 @@ def main():
                 code = glslang(src, spv, mask, kind)
                 modules.append((family, kind, mask, code))
                 if family == "vk_stage" and kind == "vert" and ref_offsets is None:
-                    ref_offsets = block_offsets(spv)
+                    # Reflect member names from an unoptimized compile (spirv-opt strips OpMemberName)
+                    ref_spv = os.path.join(workdir, "vk_stage_vert_reflect.spv")
+                    glslang(src, ref_spv, mask, kind, opt_level=0)
+                    ref_offsets = block_offsets(ref_spv)
                     print("uniform block: %d members reflected from the SPIR-V" % len(ref_offsets))
 
     fam_const = {

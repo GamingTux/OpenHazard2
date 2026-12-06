@@ -95,7 +95,11 @@ static void VK_Target_PickDepth( void )
    built with the load op it names is never cleared by both paths. */
 static qboolean VK_Target_DeferredClear( void )
 {
-	cvar_t	*cv = ri.Cvar_Get( "r_deferredClear", "1", 0 );
+	/* Default 0 (native TBDR LOAD_OP_CLEAR): on Broadcom VideoCore VII (Pi 5) and
+	   modern desktop GPUs, render-pass LOAD_OP_CLEAR uses hardware fast-clear while
+	   r_deferredClear 1 emits an in-pass vkCmdClearAttachments quad that breaks fast
+	   clear and costs ~10-12 ms/frame at 1080p. */
+	cvar_t	*cv = ri.Cvar_Get( "r_deferredClear", "0", 0 );
 
 	return ( cv && cv->integer ) ? qtrue : qfalse;
 }
@@ -171,10 +175,17 @@ VkRenderPass VK_Target_MakePass( VkFormat colourFormat, VkImageLayout finalLayou
 								   | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
 	dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
 									| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-	dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
-								   | VK_PIPELINE_STAGE_TRANSFER_BIT;
-	dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT
-									| VK_ACCESS_TRANSFER_READ_BIT;
+	if ( finalLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR ) {
+		/* Swapchain present synchronizes via renderSemaphore; avoid stalling
+		   subsequent frame fragment/transfer work behind an external barrier. */
+		dependencies[1].dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+		dependencies[1].dstAccessMask = 0;
+	} else {
+		dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+									   | VK_PIPELINE_STAGE_TRANSFER_BIT;
+		dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT
+										| VK_ACCESS_TRANSFER_READ_BIT;
+	}
 
 	createInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
 	createInfo.attachmentCount = attachmentCount;

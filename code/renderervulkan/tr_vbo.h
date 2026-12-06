@@ -170,6 +170,9 @@ const vkIndex_t *RB_VboStaticBatchIndexes( int *firstOut );
    reached MIN_IBO_RUN), so one block stepped by position decodes another item's
    indexes and prices a correct batch as out of range. */
 const vkIndex_t *RB_VboStaticIndexBlock( int idxFirst );
+/* Direct-draw handles for the static world arena (zero per-frame vertex copy). */
+VkBuffer RB_VboStaticVertexBuffer( void );
+VkBuffer RB_VboStaticIndexBuffer( void );
 
 /* Items the arena has baked, arena bytes in use, and the refusals that made a
    surface stream instead: one row a second on the boundary that ends it. */

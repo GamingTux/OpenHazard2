@@ -126,13 +126,15 @@ static void VK_PickPresentMode( vkSwapchainPlan_t *plan, VkPresentModeKHR *modes
 		want[wants++] = VK_PRESENT_MODE_MAILBOX_KHR;
 		want[wants++] = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
 		want[wants++] = VK_PRESENT_MODE_FIFO_KHR;
-	} else if ( interval < 0 ) {
-		/* Adaptive VSync / Low-latency triple-buffered */
-		want[wants++] = VK_PRESENT_MODE_MAILBOX_KHR;
-		want[wants++] = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+	} else if ( interval >= 2 ) {
+		/* Strict FIFO VSync: hard display-paced queue (may drop to half-refresh on Wayland) */
 		want[wants++] = VK_PRESENT_MODE_FIFO_KHR;
 	} else {
-		/* VSync On: tear-free, paced to display refresh */
+		/* VSync On (interval == 1 or -1): tear-free MAILBOX triple-buffered VSync
+		   preferred so Wayland/Mesa FIFO frame-callback stalls cannot halve FPS
+		   (e.g. 100 FPS scenes dropping to 45 FPS under strict FIFO on Pi 5 labwc). */
+		want[wants++] = VK_PRESENT_MODE_MAILBOX_KHR;
+		want[wants++] = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
 		want[wants++] = VK_PRESENT_MODE_FIFO_KHR;
 	}
 

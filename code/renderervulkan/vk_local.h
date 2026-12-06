@@ -162,6 +162,12 @@ typedef struct {
 	qboolean descriptorIndexing;
 	qboolean descriptorIndexingExt;
 	qboolean portabilitySubset;
+	qboolean hasBC;
+	qboolean hasASTC;
+	qboolean hasETC2;
+	qboolean hasAnisotropy;
+	qboolean safeMode;
+	float maxAnisotropy;
 	uint32_t bindlessTextures;
 	VkDescriptorPool descriptorPool;
 	VkDescriptorSetLayout bindlessLayout;
@@ -359,6 +365,39 @@ long long RB_WalkUsec64( void );
 long long RB_WalkFrameUsec64( void );
 long long BE_Microseconds64( void );
 int BE_Microseconds( void );
+
+/* Lightweight frame-breakdown profiler (gated by r_vkProf, zero cost when 0). */
+typedef struct {
+	int			enabled;
+	int			frames;
+	long long	fenceUs;
+	long long	acquireUs;
+	long long	beginPassUs;
+	long long	draw3DUs;
+	long long	draw2DUs;
+	long long	endPassUs;
+	long long	submitUs;
+	long long	presentUs;
+	long long	staticBatchUs;
+	long long	streamPackUs;
+	long long	stageUniUs;
+	long long	uboWriteUs;
+	long long	shadeBindUs;
+	long long	draws3D;
+	long long	draws2D;
+	long long	staticBatches;
+	long long	streamBatches;
+	long long	verts3D;
+	long long	tris3D;
+	long long	uboSlices;
+	long long	uboReused;
+	long long	pipeBinds;
+	long long	setBinds;
+	long long	setRewrites;
+} vkProf_t;
+
+extern vkProf_t vkProf;
+void VK_Prof_FrameTick( void );
 
 
 qboolean VK_Flare_QueryArm( unsigned int index );

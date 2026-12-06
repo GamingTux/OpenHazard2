@@ -32,6 +32,7 @@ root, for more details.
 */
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "tr_local.h"
+#include "tr_hwtex.h"
 #include "vk_firstlight.h"
 
 #ifdef USE_INTERNAL_SDL_HEADERS
@@ -177,7 +178,25 @@ void VKimp_FillConfig( glconfig_t *glconfig, int width, int height, float aspect
 	glconfig->driverType = GLDRV_ICD;
 	glconfig->hardwareType = GLHW_GENERIC;
 	glconfig->deviceSupportsGamma = qfalse;
-	glconfig->textureCompression = TC_S3TC;	/* the BCn block formats are device-probed, not assumed */
+	{
+		cvar_t *comp = ri.Cvar_Get ? ri.Cvar_Get( "r_vkTexCompress", "1", CVAR_ARCHIVE ) : NULL;
+		qboolean allowComp = ( !vk.safeMode && ( !comp || comp->integer ) ) ? qtrue : qfalse;
+
+		glconfig->textureCompression = TC_NONE;
+		smp_texTranscode = SMP_TEXC_NONE;
+		if ( allowComp ) {
+			if ( vk.hasBC ) {
+				/* Native S3TC/BC1-3 on desktop GPUs (zero transcode overhead). */
+				glconfig->textureCompression = TC_S3TC;
+			} else if ( vk.hasASTC ) {
+				/* Native ASTC 4x4 on VideoCore VII (Pi 5) / Apple Silicon / ARM:
+				   4x less VRAM & TMU bandwidth than RGBA8, disk-cached via smp_texCache. */
+				smp_texTranscode = SMP_TEXC_ASTC_4x4;
+			} else if ( vk.hasETC2 ) {
+				smp_texTranscode = SMP_TEXC_ETC2_RGBA8;
+			}
+		}
+	}
 	glconfig->textureEnvAddAvailable = qtrue;
 	glconfig->textureEnvCombineAvailable = qtrue;
 	glconfig->vidWidth = width;

@@ -11,7 +11,7 @@ layout(location = 4) in vec2 a_TexCoord1;		/* tess.texCoords[i][1]; always prese
 							   vertex layout, read by TCGEN_LIGHTMAP even on a
 							   one-bundle stage (tr_shade.c:1478). */
 
-layout(location = 1) out vec4 v_Color;
+layout(location = 1) out mediump vec4 v_Color;
 layout(location = 2) out vec2 v_TexCoord0;
 layout(location = 3) out float v_FogDepth;
 layout(location = 4) out float v_ClipDist;
@@ -23,17 +23,25 @@ layout(location = 5) out vec2 v_TexCoord1;
 
 //@@VK_CLIP@@
 
-
+layout(constant_id = 1) const int k_ClipPlane  = -1;
+layout(constant_id = 2) const int k_FogMode    = -1;
+layout(constant_id = 4) const int k_ColorGen   = -1;
+layout(constant_id = 5) const int k_AlphaGen   = -1;
+layout(constant_id = 6) const int k_Acff       = -1;
+layout(constant_id = 7) const int k_TCGen0     = -1;
+layout(constant_id = 8) const int k_TCGen1     = -1;
+layout(constant_id = 9) const int k_ForceAlpha = -1;
 
 #ifdef VKP_TCGEN0
 vec2 VK_TexGen0(vec3 pos, vec3 nrm)
 {
-	if (u_TCGen0 == 2)	return a_TexCoord1;			
-	if (u_TCGen0 == 3)	return a_TexCoord0;			
-	if (u_TCGen0 == 1)	return vec2(0.0);			
-	if (u_TCGen0 == 5)								
+	int tcg0 = (k_TCGen0 >= 0) ? k_TCGen0 : u_TCGen0;
+	if (tcg0 == 2)	return a_TexCoord1;			
+	if (tcg0 == 3)	return a_TexCoord0;			
+	if (tcg0 == 1)	return vec2(0.0);			
+	if (tcg0 == 5)								
 		return vec2(dot(pos, u_TCGen0Vec0), dot(pos, u_TCGen0Vec1));
-	if (u_TCGen0 == 4) {							
+	if (tcg0 == 4) {							
 		vec3 viewer = normalize(u_ViewOrigin - pos);
 		float d = dot(nrm, viewer);
 		vec3 refl = nrm * (2.0 * d) - viewer;
@@ -41,7 +49,7 @@ vec2 VK_TexGen0(vec3 pos, vec3 nrm)
 		   [0,1] on each axis, the same form tr_shade_calc.c keeps */
 		return vec2(0.5 * (1.0 + refl.y), 0.5 * (1.0 - refl.z));
 	}
-	if (u_TCGen0 == 7) {							
+	if (tcg0 == 7) {							
 		vec3 viewer = normalize(u_EntityAxis[0]);
 		float d = dot(nrm, viewer);
 		vec3 refl = nrm * (2.0 * d) - viewer;
@@ -50,7 +58,7 @@ vec2 VK_TexGen0(vec3 pos, vec3 nrm)
 		   own tcMod scale 2 */
 		return vec2(0.5 * (1.0 + refl.y), 0.5 * (1.0 - refl.z));
 	}
-	if (u_TCGen0 == 6) {							
+	if (tcg0 == 6) {							
 		vec3 viewer = normalize(u_ViewOrigin - pos);
 		float d = dot(nrm, viewer);
 		vec3 refl;
@@ -65,7 +73,7 @@ vec2 VK_TexGen0(vec3 pos, vec3 nrm)
 		worldReflected.z = u_EntityAxis[2][2] * refl.z + worldReflected.z;
 		return vec2(0.5 + refl.y * 0.5, 0.5 - refl.z * 0.5);
 	}
-	if (u_TCGen0 == 8) {							
+	if (tcg0 == 8) {							
 		vec3 viewer = normalize(pos - u_ViewOrigin);
 		float d = dot(viewer, nrm);
 		vec3 refl;
@@ -78,7 +86,7 @@ vec2 VK_TexGen0(vec3 pos, vec3 nrm)
 		sr += sun2 * (-refl.y);
 		return vec2(sr.y + 0.5, sr.z + 0.5);
 	}
-	if (u_TCGen0 == 9) {							
+	if (tcg0 == 9) {							
 		float s = (u_FogSConstant + 0.001953125)
 			+ ((pos.x * u_FogSVector.x + pos.y * u_FogSVector.y) + pos.z * u_FogSVector.z);
 		float tRaw = u_FogTConstant
@@ -101,18 +109,19 @@ vec2 VK_TexGen0(vec3 pos, vec3 nrm)
 #ifdef VKP_TCGEN1
 vec2 VK_TexGen1(vec3 pos, vec3 nrm)
 {
-	if (u_TCGen1 == 2)	return a_TexCoord1;
-	if (u_TCGen1 == 3)	return a_TexCoord0;
-	if (u_TCGen1 == 1)	return vec2(0.0);
-	if (u_TCGen1 == 5)
+	int tcg1 = (k_TCGen1 >= 0) ? k_TCGen1 : u_TCGen1;
+	if (tcg1 == 2)	return a_TexCoord1;
+	if (tcg1 == 3)	return a_TexCoord0;
+	if (tcg1 == 1)	return vec2(0.0);
+	if (tcg1 == 5)
 		return vec2(dot(pos, u_TCGen1Vec0), dot(pos, u_TCGen1Vec1));
-	if (u_TCGen1 == 4) {
+	if (tcg1 == 4) {
 		vec3 viewer = normalize(u_ViewOrigin - pos);
 		float d = dot(nrm, viewer);
 		vec3 refl = nrm * (2.0 * d) - viewer;
 		return vec2(0.5 + refl.y * 0.5, 0.5 - refl.z * 0.5);
 	}
-	if (u_TCGen1 == 9) {
+	if (tcg1 == 9) {
 		float s = (u_FogSConstant + 0.001953125)
 			+ ((pos.x * u_FogSVector.x + pos.y * u_FogSVector.y) + pos.z * u_FogSVector.z);
 		return vec2(s, 0.03125);
@@ -267,92 +276,94 @@ void main()
 	vec4 color;
 
 #ifdef VKP_RGBAGEN
-	if (u_ColorGen == 1) {						
+	int cgen = (k_ColorGen >= 0) ? k_ColorGen : u_ColorGen;
+	int agen = (k_AlphaGen >= 0) ? k_AlphaGen : u_AlphaGen;
+	if (cgen == 1) {						
 		float v = u_IdentityLightByte;
 		color = vec4(v, v, v, 255.0);
 	}
-	else if (u_ColorGen == 2) {					
+	else if (cgen == 2) {					
 		color = vec4(255.0, 255.0, 255.0, 255.0);
 	}
-	else if (u_ColorGen == 3) {					
+	else if (cgen == 3) {					
 		color = floor(u_EntityColor * 255.0);
 	}
-	else if (u_ColorGen == 4) {					
+	else if (cgen == 4) {					
 		color = floor((vec4(1.0) - u_EntityColor) * 255.0);
 	}
-	else if (u_ColorGen == 5) {					
+	else if (cgen == 5) {					
 		color = floor(vcol * 255.0);
 	}
-	else if (u_ColorGen == 6) {					
+	else if (cgen == 6) {					
 		color = vec4(floor(vcol.rgb * u_IdentityLight * 255.0), floor(vcol.a * 255.0));
 	}
-	else if (u_ColorGen == 7) {					
+	else if (cgen == 7) {					
 		color = vec4(floor((1.0 - vcol.rgb) * u_IdentityLight * 255.0), 255.0);
 	}
-	else if (u_ColorGen == 8) {					
+	else if (cgen == 8) {					
 		float glow = VK_Wave(int(u_WaveRGB.x), u_WaveRGB.y, u_WaveRGB.z, u_WaveRGB.w, u_FreqRGB) * u_IdentityLight;
 		glow = clamp(glow, 0.0, 1.0);
 		float v = floor(255.0 * glow);
 		color = vec4(v, v, v, 255.0);
 	}
-	else if (u_ColorGen == 9) {					
+	else if (cgen == 9) {					
 		float glow = VK_Wave(int(u_WaveRGB.x), u_WaveRGB.y, u_WaveRGB.z, u_WaveRGB.w, u_FreqRGB) * u_IdentityLight;
 		glow = clamp(glow, 0.0, 1.0);
 		color = vec4(floor(u_BaseColor.rgb * 255.0 * glow), 255.0);
 	}
-	else if (u_ColorGen == 10 || u_ColorGen == 14) {
+	else if (cgen == 10 || cgen == 14) {
 		color = floor(vcol * 255.0);
 	}
-	else if (u_ColorGen == 11) {				
+	else if (cgen == 11) {				
 		color = floor(u_BaseColor * 255.0);
 	}
-	else if (u_ColorGen == 13) {				
+	else if (cgen == 13) {				
 		color = floor(u_BaseColor * 255.0);
 	}
-	else if (u_ColorGen == 15 || u_ColorGen == 16) {
-		float w = (u_ColorGen == 15) ? st0.x : st0.y;
+	else if (cgen == 15 || cgen == 16) {
+		float w = (cgen == 15) ? st0.x : st0.y;
 		float f = w;									
 		f = ((u_AlphaMax - u_AlphaMin) * f + u_AlphaMin) * 255.0;
 		f = f - max(float(int(f - u_AlphaConst * 255.0)), 0.0);
 		f = u_AlphaConstMin * 255.0 + max(float(int(f - u_AlphaConstMin * 255.0)), 0.0);
 		color = vec4(f, f, f, 255.0);
 	}
-	else if (u_ColorGen == 17 || u_ColorGen == 18) {
+	else if (cgen == 17 || cgen == 18) {
 		vec3 viewer = normalize(u_ViewOrigin - pos);
 		float f = dot(nrm, viewer);
 		f = f * f;
-		if (u_ColorGen == 18) f = 1.0 - f;
+		if (cgen == 18) f = 1.0 - f;
 		f = ((u_AlphaMax - u_AlphaMin) * f + u_AlphaMin) * 255.0;
 		f = f - max(float(int(f - 255.0)), 0.0);
 		float v = max(f, 0.0);
 		color = vec4(v, v, v, 255.0);
 	}
-	else if (u_ColorGen == 20) {				
+	else if (cgen == 20) {				
 		color = floor(u_FogColor * 255.0);
 	}
-	else if (u_ColorGen == 21) {				
+	else if (cgen == 21) {				
 		color = floor(u_FogColor * 255.0);
 	}
 	else {										
 		color = vec4(255.0, 255.0, 255.0, 255.0);
 	}
 
-	if (u_AlphaGen == 0) {						
+	if (agen == 0) {						
 		color.a = 255.0;
 	}
-	else if (u_AlphaGen == 2) {					
+	else if (agen == 2) {					
 		color.a = floor(u_EntityColor.a * 255.0);
 	}
-	else if (u_AlphaGen == 3) {					
+	else if (agen == 3) {					
 		color.a = floor((1.0 - u_EntityColor.a) * 255.0);
 	}
-	else if (u_AlphaGen == 4) {					
+	else if (agen == 4) {					
 		color.a = floor(vcol.a * 255.0);
 	}
-	else if (u_AlphaGen == 5) {					
+	else if (agen == 5) {					
 		color.a = floor((1.0 - vcol.a) * 255.0);
 	}
-	else if (u_AlphaGen == 6) {					
+	else if (agen == 6) {					
 		vec3 lightDir = normalize(u_SpecOrigin - pos);
 		float d = dot(nrm, lightDir);
 		vec3 refl = nrm * (2.0 * d) - lightDir;
@@ -364,11 +375,11 @@ void main()
 		else { l = l * l; l = l * l; b = min(l * 255.0, 255.0); }
 		color.a = b;
 	}
-	else if (u_AlphaGen == 7) {					
+	else if (agen == 7) {					
 		float glow = VK_WaveClamped(int(u_WaveAlpha.x), u_WaveAlpha.y, u_WaveAlpha.z, u_WaveAlpha.w, u_FreqAlpha);
 		color.a = floor(255.0 * glow);
 	}
-	else if (u_AlphaGen == 8) {					
+	else if (agen == 8) {					
 		float len = length(pos - u_ViewOrigin) / u_PortalRange;
 		float a;
 		if (len < 0.0) a = 0.0;
@@ -376,14 +387,14 @@ void main()
 		else a = len * 255.0;
 		color.a = a;
 	}
-	else if (u_AlphaGen == 13) {				
+	else if (agen == 13) {				
 		vec3 viewer = normalize(u_ViewOrigin - pos);
 		float d = abs(dot(nrm, viewer));
 		float f = (d * (u_AlphaMax - u_AlphaMin) + u_AlphaMin) * 255.0;
 		f = f - max(float(int(f - 255.0)), 0.0);
 		color.a = max(f, 0.0);
 	}
-	else if (u_AlphaGen == 14) {				
+	else if (agen == 14) {				
 		vec3 viewer = normalize(u_ViewOrigin - pos);
 		float f = 1.0 - dot(nrm, viewer);
 		f = f * f;
@@ -391,42 +402,42 @@ void main()
 		f = f - max(float(int(f - 255.0)), 0.0);
 		color.a = max(f, 0.0);
 	}
-	else if (u_AlphaGen == 15) {				
+	else if (agen == 15) {				
 		color.a = floor(u_BaseColor.a * 255.0);
 	}
-	else if (u_AlphaGen == 16) {
+	else if (agen == 16) {
 		color.a = floor(u_BaseColor.a * 255.0);
 	}
-	else if (u_AlphaGen == 18) {
+	else if (agen == 18) {
 		/* AGEN_FOG_GLOBAL: RB_CalcAlphaFogBlend @0x30420 writes 255 * the 9999
 		   density arm, min(fog.oolen * |pos - viewOrigin|, 1). */
 		color.a = floor(255.0 * min(u_FogOolen * length(pos - u_ViewOrigin), 1.0));
 	}
-	else if (u_AlphaGen == 19) {
+	else if (agen == 19) {
 		color.a = floor(u_SkyAlpha * 255.0);
 	}
-	else if (u_AlphaGen == 20) {				
+	else if (agen == 20) {				
 		color.a = floor((1.0 - u_SkyAlpha) * 255.0);
 	}
-	else if (u_AlphaGen == 21) {				
+	else if (agen == 21) {				
 		color.a = floor(255.0 * u_EntityFade);
 	}
-	else if (u_AlphaGen == 22 || u_AlphaGen == 23) {
+	else if (agen == 22 || agen == 23) {
 		vec3 viewInModel = normalize(u_ViewAxis0);
 		float f = abs(dot(viewInModel, nrm));
-		if (u_AlphaGen == 23) f = 1.0 - f;
+		if (agen == 23) f = 1.0 - f;
 		f = ((u_AlphaMax - u_AlphaMin) * f + u_AlphaMin) * 255.0;
 		f = f - max(float(int(f - 255.0)), 0.0);
 		color.a = max(f, 0.0);
 	}
-	else if (u_AlphaGen == 33 || u_AlphaGen == 34) {
-		float w = (u_AlphaGen == 33) ? st0.x : st0.y;
+	else if (agen == 33 || agen == 34) {
+		float w = (agen == 33) ? st0.x : st0.y;
 		float f = ((u_AlphaMax - u_AlphaMin) * w + u_AlphaMin) * 255.0;
 		f = f - max(float(int(f - u_AlphaConst * 255.0)), 0.0);
 		f = u_AlphaConstMin * 255.0 + max(float(int(f - u_AlphaConstMin * 255.0)), 0.0);
 		color.a = f;
 	}
-	else if (u_AlphaGen == 39) {				
+	else if (agen == 39) {				
 		float dist = abs(u_ViewOrigin.z - pos.z);
 		dist = clamp(dist, u_AlphaMin, u_AlphaMax);
 		float alpha = (dist - u_AlphaMin) / (u_AlphaMax - u_AlphaMin);
@@ -438,9 +449,12 @@ void main()
 	color = vec4(255.0, 255.0, 255.0, 255.0);
 #endif
 
-	color = VK_ApplyAcff(color, pos);
+	int acff = (k_Acff >= 0) ? k_Acff : u_Acff;
+	if (acff != 0) {
+		color = VK_ApplyAcff(color, pos);
+	}
 
-	if (u_ForceAlpha >= 0.0) {
+	if (k_ForceAlpha != 0 && u_ForceAlpha >= 0.0) {
 		color.a = floor(u_ForceAlpha * 255.0);
 	}
 
@@ -467,6 +481,6 @@ void main()
 #endif
 
 	gl_Position = u_MVP * vec4(pos, 1.0);
-	v_FogDepth = gl_Position.w;
-	v_ClipDist = dot(u_ClipPlane, u_ModelMatrix * vec4(a_Position, 1.0));
+	v_FogDepth = (k_FogMode == 0) ? 0.0 : gl_Position.w;
+	v_ClipDist = (k_ClipPlane == 0) ? 1.0 : dot(u_ClipPlane, u_ModelMatrix * vec4(a_Position, 1.0));
 }

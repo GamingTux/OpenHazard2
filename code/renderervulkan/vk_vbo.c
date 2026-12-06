@@ -99,6 +99,10 @@ static VkBuffer			s_stageVbo, s_stageIbo;
 static VkDeviceMemory	s_stageVboMem, s_stageIboMem;
 static byte				*s_stageVboMap;
 static vkIndex_t		*s_stageIboMap;
+/* Cached host-RAM mirror of the arena-absolute index buffer so per-frame index
+   composition never reads from uncached write-combined vkMapMemory (critical on
+   Pi 5 / V3DV where memoryTypes[0] has no HOST_CACHED_BIT). */
+static vkIndex_t		*s_cpuIbo;
 
 /* the short-run compose, one per frame in flight: a slot's command buffer may be read by the GPU until its own fence signals and VK_Frame_Begin only
    waits the slot it is re-recording, so a compose the two slots share is rewritten by the next slot's walk while that draw reads it -- valid indices, wrong triangles, and no row anywhere. */
@@ -615,46 +619,60 @@ static qboolean VK_StaticBake( const vkStaticRec_t *r, const vkIndex_t *indexes,
 	first = s_arenaVerts;
 	idxFirst = s_arenaIdxes;
 
-	/* the vertexes the pack just wrote into the ring, byte for byte */
-	memcpy( s_stageVboMap + (size_t)first * VK_STREAM_STRIDE,
-			(const byte *)VK_VertexRing_Mapped() + ringByteBase
-				+ (size_t)r->vertStart * VK_STREAM_STRIDE,
-			(size_t)r->numVerts * VK_STREAM_STRIDE );
-
-	/* the rebase the streaming pack would have made, written once: every rebased index must land inside this region's own vertex span, and one
-	   outside it is a surface drawn from another surface's geometry -- the silent class.  A bad rebase refuses the bake. */
-
-	/* the positions are what the arena draws with for the rest of the session, and a non-finite one covers nothing while every index stays valid --
-	   the one class a rebase check cannot see.  Walk them all: a bake is once per surface. */
+	/* Validate vertex positions and pack directly from cached tess memory into
+	   the static VBO so baking never reads back from uncached WC GPU memory. */
 	{
-		const float	*p = (const float *)( s_stageVboMap
-										 + (size_t)first * VK_STREAM_STRIDE );
-		int			v, k, bad = -1;
+		int v, k;
 
-		for ( v = 0; v < r->numVerts && bad < 0; v++ ) {
-			const float	*xyz = p + v * ( VK_STREAM_STRIDE / (int)sizeof( float ) );
-
+		for ( v = 0; v < r->numVerts; v++ ) {
+			const float *xyz = tess.xyz[r->vertStart + v];
 			for ( k = 0; k < 3; k++ ) {
 				if ( !( xyz[k] > -1e19f && xyz[k] < 1e19f ) ) {
-					bad = v;
-					break;
+					s_bakeRefused++;
+					return qfalse;
 				}
 			}
 		}
-		if ( bad >= 0 ) {
-			s_bakeRefused++;
-			return qfalse;
+
+		for ( j = 0; j < r->numIdx; j++ ) {
+			int rel = indexes[r->idxStart + j] - r->vertStart;
+			if ( rel < 0 || rel >= r->numVerts ) {
+				s_bakeRefused++;
+				return qfalse;
+			}
+		}
+
+		{
+			vkStreamVertex_t *dstV = (vkStreamVertex_t *)( s_stageVboMap + (size_t)first * VK_STREAM_STRIDE );
+			for ( v = 0; v < r->numVerts; v++ ) {
+				int idxV = r->vertStart + v;
+				vkStreamVertex_t tmp;
+
+				tmp.xyz[0] = tess.xyz[idxV][0];
+				tmp.xyz[1] = tess.xyz[idxV][1];
+				tmp.xyz[2] = tess.xyz[idxV][2];
+				tmp.xyz[3] = 1.0f;
+				tmp.normal[0] = tess.normal[idxV][0];
+				tmp.normal[1] = tess.normal[idxV][1];
+				tmp.normal[2] = tess.normal[idxV][2];
+				tmp.normal[3] = 0.0f;
+				memcpy( tmp.color, tess.constantColor255[idxV], 4 );
+				tmp.st[0][0] = tess.texCoords[idxV][0][0];
+				tmp.st[0][1] = tess.texCoords[idxV][0][1];
+				tmp.st[1][0] = tess.texCoords[idxV][1][0];
+				tmp.st[1][1] = tess.texCoords[idxV][1][1];
+				dstV[v] = tmp;
+			}
 		}
 	}
 
+	(void)ringByteBase;
 	for ( j = 0; j < r->numIdx; j++ ) {
-		int rel = indexes[r->idxStart + j] - r->vertStart;
-
-		if ( rel < 0 || rel >= r->numVerts ) {
-			s_bakeRefused++;
-			return qfalse;
+		vkIndex_t val = (vkIndex_t)( first + ( indexes[r->idxStart + j] - r->vertStart ) );
+		s_stageIboMap[idxFirst + j] = val;
+		if ( s_cpuIbo ) {
+			s_cpuIbo[idxFirst + j] = val;
 		}
-		s_stageIboMap[idxFirst + j] = (vkIndex_t)( first + rel );
 	}
 
 	/* The device-local copy is the OPT-IN arm (r_vboStaticDevice): the draw
@@ -797,10 +815,22 @@ const vkIndex_t *RB_VboStaticBatchIndexes( int *firstOut )
    full of out-of-range vertices on a batch that is drawing correctly. */
 const vkIndex_t *RB_VboStaticIndexBlock( int idxFirst )
 {
-	if ( !s_ready || !s_stageIboMap || idxFirst < 0 || idxFirst >= s_arenaIdxes ) {
+	const vkIndex_t *src = s_cpuIbo ? s_cpuIbo : s_stageIboMap;
+
+	if ( !s_ready || !src || idxFirst < 0 || idxFirst >= s_arenaIdxes ) {
 		return NULL;
 	}
-	return s_stageIboMap + idxFirst;
+	return src + idxFirst;
+}
+
+VkBuffer RB_VboStaticVertexBuffer( void )
+{
+	return s_ready ? ( s_devPath ? s_devVbo : s_stageVbo ) : VK_NULL_HANDLE;
+}
+
+VkBuffer RB_VboStaticIndexBuffer( void )
+{
+	return s_ready ? ( s_devPath ? s_devIbo : s_stageIbo ) : VK_NULL_HANDLE;
 }
 
 qboolean RB_VboStaticArenaBatch( void )
@@ -1068,6 +1098,7 @@ qboolean RB_VBO_Init( void )
 						   "vkMapMemory(static index arena)" ) ) {
 		return qfalse;
 	}
+	s_cpuIbo = (vkIndex_t *)malloc( (size_t)VK_STATIC_ARENA_INDEXES * sizeof( vkIndex_t ) );
 
 	/* One compose per frame in flight: the draw a slot records reads it until
 	   that slot's fence signals, and the other slot's frame may still be in
@@ -1104,6 +1135,7 @@ void RB_VBO_Shutdown( void )
 
 	if ( s_stageVboMap ) { qvk.UnmapMemory( vk.device, s_stageVboMem ); s_stageVboMap = NULL; }
 	if ( s_stageIboMap ) { qvk.UnmapMemory( vk.device, s_stageIboMem ); s_stageIboMap = NULL; }
+	if ( s_cpuIbo ) { free( s_cpuIbo ); s_cpuIbo = NULL; }
 
 	if ( s_devVbo != VK_NULL_HANDLE ) { qvk.DestroyBuffer( vk.device, s_devVbo, NULL ); s_devVbo = VK_NULL_HANDLE; }
 	if ( s_devVboMem != VK_NULL_HANDLE ) { qvk.FreeMemory( vk.device, s_devVboMem, NULL ); s_devVboMem = VK_NULL_HANDLE; }

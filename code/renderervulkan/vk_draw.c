@@ -101,6 +101,9 @@ static VkDescriptorSet	s_boundSet[VK_FRAMES_IN_FLIGHT];
 static uint32_t			s_boundSetDynCount[VK_FRAMES_IN_FLIGHT];
 static uint32_t			s_boundSetOffset[VK_FRAMES_IN_FLIGHT];
 static int				s_boundSetFrame[VK_FRAMES_IN_FLIGHT];
+static VkViewport		s_boundViewport[VK_FRAMES_IN_FLIGHT];
+static VkCommandBuffer	s_boundViewportCmd[VK_FRAMES_IN_FLIGHT];
+static int				s_boundViewportFrame[VK_FRAMES_IN_FLIGHT];
 
 static int VK_Draw_BindSlot( void )
 {
@@ -122,6 +125,7 @@ void VK_Draw_BindPipeline( VkCommandBuffer cmd, VkPipeline pipeline )
 		return;
 	}
 	qvk.CmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline );
+	if ( vkProf.enabled ) vkProf.pipeBinds++;
 	s_boundPipeCmd[slot] = cmd;
 	s_boundPipeline[slot] = pipeline;
 	s_boundPipelineFrame[slot] = frame;
@@ -146,6 +150,7 @@ void VK_Draw_BindSet( VkCommandBuffer cmd, VkPipelineLayout layout, VkDescriptor
 	}
 	qvk.CmdBindDescriptorSets( cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set,
 							   dynamicCount, &dynamicOffset );
+	if ( vkProf.enabled ) vkProf.setBinds++;
 	s_boundSetCmd[slot] = cmd;
 	s_boundSetLayout[slot] = layout;
 	s_boundSet[slot] = set;
@@ -489,6 +494,9 @@ void VK_Draw_KeyText( const vkPipelineKey_t *key, char *out, int outSize ) {
 static qboolean VK_Draw_Build( const vkPipelineKey_t *key, VkPipeline *out )
 {
 	VkPipelineShaderStageCreateInfo stages[2];
+	VkSpecializationMapEntry fragSpecEntry;
+	VkSpecializationInfo fragSpecInfo;
+	int32_t fragAlphaTest;
 	VkPipelineVertexInputStateCreateInfo vertexInput;
 	VkVertexInputBindingDescription binding;
 	VkVertexInputAttributeDescription attributes[3];
@@ -593,6 +601,20 @@ static qboolean VK_Draw_Build( const vkPipelineKey_t *key, VkPipeline *out )
 	colourBlend.attachmentCount = 1;
 	colourBlend.pAttachments = &blendAttachment;
 
+	switch ( key->stateBits & VKS_ATEST_BITS ) {
+	case VKS_ATEST_GT_0:	fragAlphaTest = 1; break;
+	case VKS_ATEST_LT_80:	fragAlphaTest = 2; break;
+	case VKS_ATEST_GE_80:	fragAlphaTest = 4; break;
+	default:				fragAlphaTest = 0; break;
+	}
+	fragSpecEntry.constantID = 0;
+	fragSpecEntry.offset = 0;
+	fragSpecEntry.size = sizeof( fragAlphaTest );
+	fragSpecInfo.mapEntryCount = 1;
+	fragSpecInfo.pMapEntries = &fragSpecEntry;
+	fragSpecInfo.dataSize = sizeof( fragAlphaTest );
+	fragSpecInfo.pData = &fragAlphaTest;
+
 	memset( &stages, 0, sizeof( stages ) );
 	stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -602,6 +624,7 @@ static qboolean VK_Draw_Build( const vkPipelineKey_t *key, VkPipeline *out )
 	stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
 	stages[1].module = vk_draw.fragment;
 	stages[1].pName = "main";
+	stages[1].pSpecializationInfo = &fragSpecInfo;
 
 	memset( &pipelineInfo, 0, sizeof( pipelineInfo ) );
 	pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -647,6 +670,8 @@ qboolean VK_Draw_Init( void )
 	memset( s_boundSet, 0, sizeof( s_boundSet ) );
 	memset( s_boundSetOffset, 0, sizeof( s_boundSetOffset ) );
 	memset( s_boundSetFrame, 0, sizeof( s_boundSetFrame ) );
+	memset( s_boundViewportCmd, 0, sizeof( s_boundViewportCmd ) );
+	memset( s_boundViewportFrame, 0, sizeof( s_boundViewportFrame ) );
 	memset( &vk_current, 0, sizeof( vk_current ) );
 	vk_currentValid = qfalse;
 
@@ -1269,6 +1294,8 @@ void VK_Draw_ViewportRect( VkCommandBuffer cmd, int x, int y, int w, int h,
 {
 	VkViewport viewport;
 	float		lo, hi;
+	int			slot = VK_Draw_BindSlot();
+	int			frame = RB_FrameCount();
 
 	memset( &viewport, 0, sizeof( viewport ) );
 	viewport.x = (float)x;
@@ -1294,7 +1321,15 @@ void VK_Draw_ViewportRect( VkCommandBuffer cmd, int x, int y, int w, int h,
 	if ( viewport.width  < 0.0f ) viewport.width  = 0.0f;
 	if ( viewport.height < 0.0f ) viewport.height = 0.0f;
 
+	if ( s_boundViewportFrame[slot] == frame && s_boundViewportCmd[slot] == cmd
+		 && memcmp( &s_boundViewport[slot], &viewport, sizeof( viewport ) ) == 0 ) {
+		return;
+	}
+
 	qvk.CmdSetViewport( cmd, 0, 1, &viewport );
+	s_boundViewport[slot] = viewport;
+	s_boundViewportCmd[slot] = cmd;
+	s_boundViewportFrame[slot] = frame;
 }
 
 /* Both take Vulkan's own space: x and y from the top-left, w and h down and
@@ -1408,35 +1443,39 @@ void VK_Draw_BindVertexBuffer( VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSiz
 {
 	VkDeviceSize	offsets[1];
 	int				slot = RB_FrameSmpFrame();
+	int				frame = RB_FrameCount();
+
+	if ( slot < 0 || slot >= VK_FRAMES_IN_FLIGHT ) {
+		slot = 0;
+	}
+	if ( s_vertexBoundFrame[slot] == frame && s_vertexBound[slot] == buffer
+		 && s_vertexBoundOffset[slot] == offset ) {
+		return;
+	}
 
 	offsets[0] = offset;
 	qvk.CmdBindVertexBuffers( cmd, 0, 1, &buffer, offsets );
 
-	/* The arena's vertex buffer is a bind like any other, and the ring's elision
-	   compares against these three words: left stale, the next ring bind at the
-	   cached offset was skipped with the arena buffer bound, and that batch drew
-	   the arena's first vertices as its own geometry -- the arena batch's own
-	   world art sampled through another surface's texcoords.  The arena arm packs
-	   no ring bytes, so the ring offset after it is routinely the cached one. */
-	if ( slot < 0 || slot >= VK_FRAMES_IN_FLIGHT ) {
-		slot = 0;
-	}
 	s_vertexBound[slot]        = buffer;
-	s_vertexBoundFrame[slot]   = RB_FrameCount();
+	s_vertexBoundFrame[slot]   = frame;
 	s_vertexBoundOffset[slot]  = offset;
 }
 
 void VK_Draw_BindIndexBuffer( VkCommandBuffer cmd, VkBuffer buffer )
 {
 	int		slot = RB_FrameSmpFrame();
+	int		frame = RB_FrameCount();
 
 	if ( slot < 0 || slot >= VK_FRAMES_IN_FLIGHT ) {
 		slot = 0;
 	}
+	if ( s_indexBoundFrame[slot] == frame && s_indexBound[slot] == buffer ) {
+		return;
+	}
 
 	qvk.CmdBindIndexBuffer( cmd, buffer, 0, VK_INDEX_TYPE_UINT32 );
 	s_indexBound[slot] = buffer;
-	s_indexBoundFrame[slot] = RB_FrameCount();
+	s_indexBoundFrame[slot] = frame;
 }
 
 void VK_Draw_Draw( VkCommandBuffer cmd, int vertexCount, int firstVertex )

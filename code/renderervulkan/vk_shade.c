@@ -258,10 +258,11 @@ float EvalWaveForm( const waveForm_t *wf );
 
 static float	s_modelView[VK_MATRIX_DEPTH][16];
 static float	s_projection[VK_MATRIX_DEPTH][16];
+static float	s_cachedMvp[16];
 static int		s_modelViewDepth;
 static int		s_projectionDepth;
-static qboolean s_modelViewDirty;
-static qboolean s_projectionDirty;
+static qboolean s_modelViewDirty = qtrue;
+static qboolean s_projectionDirty = qtrue;
 
 static vec4_t	s_clipPlane;
 static qboolean	s_clipPlaneValid;
@@ -1352,9 +1353,16 @@ static void VK_Shade_BindImage( image_t *image, int tmu )
 		s_shade.texBound[tmu] = 0;
 		return;
 	}
-	/* wrapClampModeX/Y hold the legacy wrap enum: REPEAT is 10497, not 0 */
-	VK_Texture_Sampler( ( image->wrapClampModeX != VK_TWRAP_REPEAT
-						  || image->wrapClampModeY != VK_TWRAP_REPEAT ), qfalse, qtrue, &sampler );
+	/* wrapClampModeX/Y hold the legacy wrap enum: REPEAT is 10497, not 0.
+	   Enable trilinear mipmapping whenever the Vulkan image actually carries a
+	   mip chain (>1 levels); previously hardcoded qfalse pinned maxLod=0.0f on
+	   every 3D texture, thrashing VideoCore VII TMU cache and shimmering. */
+	{
+		qboolean clamp = ( image->wrapClampModeX != VK_TWRAP_REPEAT
+						   || image->wrapClampModeY != VK_TWRAP_REPEAT ) ? qtrue : qfalse;
+		qboolean mipmap = ( image->numMipmaps && VK_Texture_MipLevels( image->texnum ) > 1 ) ? qtrue : qfalse;
+		VK_Texture_Sampler( clamp, mipmap, qtrue, &sampler );
+	}
 	s_shade.texView[tmu] = view;
 	s_shade.texSampler[tmu] = sampler;
 	s_shade.texNum[tmu] = image->texnum;
@@ -1460,17 +1468,20 @@ void VK_SetBaseColor4f( vkProgram_t *p, float r, float g, float b, float a )
 }
 void VK_SetupViewUniforms( vkProgram_t *p )
 {
-	float	mvp[16];
 	vec3_t	entityOrigin;
 	vec3_t	entityAxis[3];
 	float	entityColor[4];
 	const float *mv = RB_GetModelViewMatrix();
 	const float *proj = RB_GetProjectionMatrix();
 
-	VK_Mat4Mul( mvp, proj, mv );
-	VK_Mat4_ClipToWindow( mvp );
+	if ( s_modelViewDirty || s_projectionDirty ) {
+		VK_Mat4Mul( s_cachedMvp, proj, mv );
+		VK_Mat4_ClipToWindow( s_cachedMvp );
+		s_modelViewDirty = qfalse;
+		s_projectionDirty = qfalse;
+	}
 
-	VK_SetUniformMat4( p, VK_U_MVP, mvp );
+	VK_SetUniformMat4( p, VK_U_MVP, s_cachedMvp );
 	VK_SetUniformMat4( p, VK_U_MODELMATRIX, mv );
 	/* the view origin in the space a_Position and tess.xyz live in, which is what
 	   retail's own RB_Calc* arms read (tr_shade_calc.c) and what the shader's
@@ -1558,6 +1569,7 @@ int VK_WorldFlatMode( void )
 
 void VK_SetupStageUniforms( vkProgram_t *p, const shaderStage_t *pStage, const shader_t *shader )
 {
+	long long	uniT0 = vkProf.enabled ? BE_Microseconds64() : 0;
 	float	baseColor[4];
 	qboolean	cpuColor;
 	qboolean	cpuTexCoords;
@@ -1568,6 +1580,7 @@ void VK_SetupStageUniforms( vkProgram_t *p, const shaderStage_t *pStage, const s
 
 	if ( !pStage )
 	{
+		if ( vkProf.enabled ) vkProf.stageUniUs += BE_Microseconds64() - uniT0;
 		return;
 	}
 
@@ -1663,10 +1676,9 @@ void VK_SetupStageUniforms( vkProgram_t *p, const shaderStage_t *pStage, const s
 			VK_SetUniform3fv( p, VK_U_TCGEN1VEC1, bundle->tcGenVectors[1] );
 		}
 
-		Com_Memset( packed, 0, sizeof( packed ) );
-
-		if ( !cpuTexCoords )
+		if ( !cpuTexCoords && bundle->numTexMods > 0 )
 		{
+			Com_Memset( packed, 0, sizeof( packed ) );
 			for ( tm = 0; tm < bundle->numTexMods && tm < TR_MAX_TEXMODS; tm++ )
 			{
 				texModInfo_t	*tmi = &bundle->texMods[tm];
@@ -1755,12 +1767,16 @@ void VK_SetupStageUniforms( vkProgram_t *p, const shaderStage_t *pStage, const s
 		if ( b == 0 )
 		{
 			VK_SetUniform1i( p, VK_U_NUMTCMOD0, numMods );
-			VK_SetUniform4fvN( p, VK_U_TCMOD0, packed[0], TR_MAX_TEXMODS * 4 );
+			if ( numMods > 0 ) {
+				VK_SetUniform4fvN( p, VK_U_TCMOD0, packed[0], numMods * 4 );
+			}
 		}
 		else
 		{
 			VK_SetUniform1i( p, VK_U_NUMTCMOD1, numMods );
-			VK_SetUniform4fvN( p, VK_U_TCMOD1, packed[0], TR_MAX_TEXMODS * 4 );
+			if ( numMods > 0 ) {
+				VK_SetUniform4fvN( p, VK_U_TCMOD1, packed[0], numMods * 4 );
+			}
 		}
 	}
 
@@ -1803,6 +1819,7 @@ void VK_SetupStageUniforms( vkProgram_t *p, const shaderStage_t *pStage, const s
 	VK_SetUniform1i( p, VK_U_FLATMODE, flat );
 
 	VK_SetUniform1i( p, VK_U_ACFF, cpuColor ? 0 : (int)pStage->acff );
+	if ( vkProf.enabled ) vkProf.stageUniUs += BE_Microseconds64() - uniT0;
 }
 
 void VK_SetupFogUniforms( vkProgram_t *p, int fogNum, qboolean fogDensityArm )
@@ -2030,38 +2047,41 @@ static void VK_Stream_Pack( vkStreamVertex_t *out, const shaderCommands_t *input
 							const unsigned char *colors, const float *normals )
 {
 	const float *xyz = input->xyz[v];
+	vkStreamVertex_t tmp;
 
-	out->xyz[0] = xyz[0];
-	out->xyz[1] = xyz[1];
-	out->xyz[2] = xyz[2];
-	out->xyz[3] = 1.0f;
+	tmp.xyz[0] = xyz[0];
+	tmp.xyz[1] = xyz[1];
+	tmp.xyz[2] = xyz[2];
+	tmp.xyz[3] = 1.0f;
 	if ( normals ) {
-		out->normal[0] = normals[v * 4 + 0];
-		out->normal[1] = normals[v * 4 + 1];
-		out->normal[2] = normals[v * 4 + 2];
+		tmp.normal[0] = normals[v * 4 + 0];
+		tmp.normal[1] = normals[v * 4 + 1];
+		tmp.normal[2] = normals[v * 4 + 2];
 	} else {
-		out->normal[0] = 0.0f;
-		out->normal[1] = 0.0f;
-		out->normal[2] = 1.0f;
+		tmp.normal[0] = 0.0f;
+		tmp.normal[1] = 0.0f;
+		tmp.normal[2] = 1.0f;
 	}
-	out->normal[3] = 0.0f;
+	tmp.normal[3] = 0.0f;
 	if ( colors ) {
-		memcpy( out->color, colors + v * 4, 4 );
+		memcpy( tmp.color, colors + v * 4, 4 );
 	} else {
-		out->color[0] = 255; out->color[1] = 255; out->color[2] = 255; out->color[3] = 255;
+		tmp.color[0] = 255; tmp.color[1] = 255; tmp.color[2] = 255; tmp.color[3] = 255;
 	}
 	if ( tc0 ) {
-		out->st[0][0] = tc0[v * tcStrideFloats + 0];
-		out->st[0][1] = tc0[v * tcStrideFloats + 1];
+		tmp.st[0][0] = tc0[v * tcStrideFloats + 0];
+		tmp.st[0][1] = tc0[v * tcStrideFloats + 1];
 	} else {
-		out->st[0][0] = 0.0f; out->st[0][1] = 0.0f;
+		tmp.st[0][0] = 0.0f; tmp.st[0][1] = 0.0f;
 	}
 	if ( tc1 ) {
-		out->st[1][0] = tc1[v * tcStrideFloats + 0];
-		out->st[1][1] = tc1[v * tcStrideFloats + 1];
+		tmp.st[1][0] = tc1[v * tcStrideFloats + 0];
+		tmp.st[1][1] = tc1[v * tcStrideFloats + 1];
 	} else {
-		out->st[1][0] = 0.0f; out->st[1][1] = 0.0f;
+		tmp.st[1][0] = 0.0f; tmp.st[1][1] = 0.0f;
 	}
+	/* Single sequential store into write-combined GPU ring memory. */
+	*out = tmp;
 }
 
 
@@ -2115,70 +2135,71 @@ static qboolean RB_VBO_StaticDrawBatch( const shaderCommands_t *input,
 	/* the census of the bytes this draw is about to read: a region that is not
 	   the surface's own names itself here, before the pixels are argued about */
 
-	/* THE ARENA IS A PACK CACHE, NOT A SECOND DRAW PATH.  Whatever the two paths
-	   could disagree about -- which buffer is bound, what firstIndex means, how
-	   many draws a batch becomes, whether the bytes came from a device copy --
-	   is removed by making the arena produce the STREAMING path's own input: its
-	   cached vertices are copied into the ring the stream would have packed into,
-	   its arena-absolute indexes are rebased to batch-relative, and the draw is
-	   the stream's own VK_Draw_BindRingOffset plus one DrawIndexed over the whole
-	   batch.  A cached surface therefore draws through the identical command
-	   sequence a streamed one does, so the two cannot differ in pixels at all. */
+	/* Direct zero-copy static VBO draw: vertices stay resident in the static arena
+	   (bound once at offset 0 — zero vertex copies, zero uncached WC memory reads).
+	   If all items form one contiguous slice in the static IBO, draw directly from
+	   it with zero index copies; otherwise memcpy arena-absolute indices from our
+	   CPU-cached mirror into the per-frame index ring and issue one DrawIndexed. */
 	{
-		const byte	*stageBytes = (const byte *)RB_VboStaticStageFloats();
-		vkIndex_t	*idx;
-		byte		*dst;
-		int			base = 0, indexBase = 0, tessSlots, k, o;
+		VkBuffer	staticVbo = RB_VboStaticVertexBuffer();
+		VkBuffer	staticIbo = RB_VboStaticIndexBuffer();
+		qboolean	contiguous = qtrue;
+		int			k, totalIdx = 0;
+		long long	pt0 = vkProf.enabled ? BE_Microseconds64() : 0;
 
-		if ( !stageBytes ) {
-			VK_Guard_Hit( VK_GSITE_QUIRK, "static batch has no staging arena", VK_INCOMPLETE );
+		if ( staticVbo == VK_NULL_HANDLE || staticIbo == VK_NULL_HANDLE ) {
+			VK_Guard_Hit( VK_GSITE_QUIRK, "static batch has no arena buffer", VK_INCOMPLETE );
 			return qtrue;
 		}
 
-		tessSlots = ( input->numVertexes * VK_STREAM_STRIDE + VK_TESS_VERTEX_BYTES - 1 )
-					/ VK_TESS_VERTEX_BYTES;
-		idx = VK_VertexRing_ReserveIndexes( input->numIndexes, &indexBase );
-		if ( !idx ) {
-			VK_Guard_Hit( VK_GSITE_ALLOC, "tess index ring exhausted", VK_INCOMPLETE );
-			return qtrue;
-		}
-		if ( !VK_VertexRing_ReserveBytes( tessSlots * VK_TESS_VERTEX_BYTES, &base ) ) {
-			VK_VertexRing_RollBack( 0, input->numIndexes );
-			VK_Guard_Hit( VK_GSITE_ALLOC, "tess ring exhausted", VK_INCOMPLETE );
-			return qtrue;
-		}
-
-		dst = ( byte * )VK_VertexRing_Mapped() + base;
-		o = 0;
 		for ( k = 0; k < numItems; k++ ) {
-			const vkIndex_t	*block = RB_VboStaticIndexBlock( items[k].idxFirst );
-			int				j;
-
-			if ( !block ) {
-				VK_Guard_Hit( VK_GSITE_QUIRK, "static batch item has no index block", VK_INCOMPLETE );
-				return qtrue;
+			if ( k > 0 && items[k].idxFirst != items[k - 1].idxFirst + items[k - 1].numIdx ) {
+				contiguous = qfalse;
 			}
-			memcpy( dst + ( size_t )items[k].vertStart * VK_STREAM_STRIDE,
-					stageBytes + ( size_t )items[k].first * VK_STREAM_STRIDE,
-					( size_t )items[k].numVerts * VK_STREAM_STRIDE );
-			/* the block is arena-absolute; the ring draw is batch-relative */
-			for ( j = 0; j < items[k].numIdx; j++ ) {
-				idx[o + j] = block[j] - ( vkIndex_t )items[k].first
-							 + ( vkIndex_t )items[k].vertStart;
-			}
-			o += items[k].numIdx;
+			totalIdx += items[k].numIdx;
 		}
-		RB_VboStaticNoteCopied( o );
 
 		cmd = VK_Shade_CommandBuffer();
 		if ( !VK_Shade_Bind( cmd, input->shader ) ) {
-			/* nothing is bound: recording the draw anyway faults the driver, and
-			   VK_Shade_Bind's rows name the reason */
 			VK_VertexRing_Flushed();
 			return qtrue;
 		}
-		VK_Draw_BindRingOffset( cmd, base );
-		VK_Draw_DrawIndexed( cmd, input->numIndexes, indexBase, 0 );
+
+		VK_Draw_BindVertexBuffer( cmd, staticVbo, 0 );
+
+		if ( contiguous ) {
+			RB_VboStaticNoteCopied( totalIdx );
+			VK_Draw_BindIndexBuffer( cmd, staticIbo );
+			VK_Draw_DrawIndexed( cmd, totalIdx, items[0].idxFirst, 0 );
+		} else {
+			vkIndex_t	*idx;
+			int			indexBase = 0, o = 0;
+
+			idx = VK_VertexRing_ReserveIndexes( totalIdx, &indexBase );
+			if ( !idx ) {
+				VK_Guard_Hit( VK_GSITE_ALLOC, "tess index ring exhausted", VK_INCOMPLETE );
+				return qtrue;
+			}
+			for ( k = 0; k < numItems; k++ ) {
+				const vkIndex_t *block = RB_VboStaticIndexBlock( items[k].idxFirst );
+				if ( !block ) {
+					VK_Guard_Hit( VK_GSITE_QUIRK, "static batch item has no index block", VK_INCOMPLETE );
+					return qtrue;
+				}
+				memcpy( idx + o, block, (size_t)items[k].numIdx * sizeof( vkIndex_t ) );
+				o += items[k].numIdx;
+			}
+			RB_VboStaticNoteCopied( o );
+			VK_Draw_BindIndexBuffer( cmd, VK_VertexRing_IndexBuffer() );
+			VK_Draw_DrawIndexed( cmd, totalIdx, indexBase, 0 );
+		}
+		if ( vkProf.enabled ) {
+			vkProf.staticBatchUs += BE_Microseconds64() - pt0;
+			vkProf.staticBatches++;
+			vkProf.draws3D++;
+			vkProf.verts3D += input->numVertexes;
+			vkProf.tris3D += totalIdx / 3;
+		}
 		VK_VertexRing_Flushed();
 	}
 
@@ -2295,6 +2316,7 @@ void RB_VBO_DrawTessStream( const shaderCommands_t *input,
 	}
 	verts = ( vkStreamVertex_t * )( ( byte * )VK_VertexRing_Mapped() + base );
 	{
+		long long		pt0 = vkProf.enabled ? BE_Microseconds64() : 0;
 		/* data-parallel by construction, and the JobPool contract fits it element for element: the range is final before the kick,
 		   vertex i is a pure function of i and no two chunks write the same byte, so the parallel bytes are the sequential bytes.
 		   Below VK_PACK_CHUNK vertices the pool runs it inline. */
@@ -2309,9 +2331,16 @@ void RB_VBO_DrawTessStream( const shaderCommands_t *input,
 		packCtx.normals    = normals;
 
 		JobPool_ParallelRange( input->numVertexes, VK_PACK_CHUNK, VK_Stream_PackRange, &packCtx );
-	}
-	if ( indexes ) {
-		memcpy( idx, indexes, numIndexes * sizeof( vkIndex_t ) );
+		if ( indexes ) {
+			memcpy( idx, indexes, numIndexes * sizeof( vkIndex_t ) );
+		}
+		if ( vkProf.enabled ) {
+			vkProf.streamPackUs += BE_Microseconds64() - pt0;
+			vkProf.streamBatches++;
+			vkProf.draws3D++;
+			vkProf.verts3D += input->numVertexes;
+			vkProf.tris3D += numIndexes / 3;
+		}
 	}
 
 	/* A recorded surface's packed bytes are exactly the arena's, so the bake
@@ -2385,13 +2414,14 @@ typedef struct {
 	cullType_t	cull;
 	qboolean	polygonOffset;
 	int			topology;
+	uint64_t	specKey;
 	VkPipeline	pipeline;
 	qboolean	used;
 } vkShadePipeline_t;
 
-/* the pipeline table is the set table's shape: keyed on what a draw asks (state bits, family, defines, cull, polygon offset, topology),
-   boot-persistent and refusing the draw on exhaustion; the measured peak was 252 shade draws a frame, so 4096 is headroom, not a proven need. */
-#define VK_SHADE_PIPELINES 4096
+/* the pipeline table is the set table's shape: keyed on what a draw asks (state bits, family, defines, cull, polygon offset, topology,
+   and specialization key), boot-persistent and refusing the draw on exhaustion. */
+#define VK_SHADE_PIPELINES 8192
 
 static vkShadePipeline_t	vk_shadePipelines[VK_SHADE_PIPELINES];
 static int					vk_numShadePipelines;
@@ -2399,7 +2429,7 @@ static int					vk_numShadePipelines;
 /* both cache tables are looked up by binding, not by index, and both were searched by walking every filled entry, so bind cost grew
    with the boot (a 1792-entry chain of seven pointer compares per bind).  Each index stores entry+1 (0 = none), the insert probes the
    lookup's own window, and the index is twice its table, so a key that was inserted is always found and no probe runs off the end. */
-#define VK_SHADE_HASH_BITS	13
+#define VK_SHADE_HASH_BITS	14
 #define VK_SHADE_HASH_SIZE	( 1 << VK_SHADE_HASH_BITS )
 #define VK_SHADE_HASH_MASK	( VK_SHADE_HASH_SIZE - 1 )
 
@@ -2796,6 +2826,7 @@ static VkDeviceSize VK_Shade_WriteUBO( void )
 	if ( vk_shadeUboLastValid[slot]
 		 && ( !s_uboDirty
 			  || memcmp( s_ubo, vk_shadeUboShadow[slot], (size_t)VK_UBO_SIZE_PAD ) == 0 ) ) {
+		if ( vkProf.enabled ) vkProf.uboReused++;
 		return vk_shadeUboLast[slot];
 	}
 
@@ -2817,6 +2848,7 @@ static VkDeviceSize VK_Shade_WriteUBO( void )
 	offset = ( VkDeviceSize )slice * vk_shadeUboSliceBytes;
 	memcpy( vk_shadeUboMapped[slot] + offset, s_ubo, VK_UBO_SIZE_PAD );
 	memcpy( vk_shadeUboShadow[slot], s_ubo, VK_UBO_SIZE_PAD );
+	if ( vkProf.enabled ) vkProf.uboSlices++;
 	s_uboDirty = qfalse;
 	s_uboHighWater = VK_UBO_HIGHWATER_FLOOR;
 	vk_shadeUboLast[slot] = offset;
@@ -2883,6 +2915,221 @@ static void VK_Shade_BuildNote( const char *shader, unsigned stateBits, int fami
 								unsigned defines, long long usec );
 
 
+typedef struct {
+	int32_t	alphaTest;		/* constant_id 0: 0, 1, 2, 4 or -1 */
+	int32_t	clipPlane;		/* constant_id 1: 0, 1 or -1 */
+	int32_t	fogMode;		/* constant_id 2: 0, 2 or -1 */
+	int32_t	flatMode;		/* constant_id 3: 0, 1, 2 or -1 */
+	int32_t	colorGen;		/* constant_id 4: 0..21 or -1 */
+	int32_t	alphaGen;		/* constant_id 5: 0..39 or -1 */
+	int32_t	acff;			/* constant_id 6: 0..3 or -1 */
+	int32_t	tcGen0;			/* constant_id 7: 0..9 or -1 */
+	int32_t	tcGen1;			/* constant_id 8: 0..9 or -1 */
+	int32_t	forceAlpha;		/* constant_id 9: 0, 1 or -1 */
+} vkShadeSpecData_t;
+
+static int VK_Shade_CanonColorGen( int g )
+{
+	if ( g < 0 ) return -1;
+	switch ( g ) {
+	case 10: case 14: return 5;		/* same as CGEN_EXACT_VERTEX */
+	case 13:          return 11;	/* same as CGEN_CONSTANT */
+	case 21:          return 20;	/* same as CGEN_FOG */
+	case 1: case 2: case 3: case 4: case 5: case 6: case 7: case 8:
+	case 9: case 11: case 15: case 16: case 17: case 18: case 20:
+		return g;
+	default:
+		return 2;	/* else branch = white (CGEN_IDENTITY) */
+	}
+}
+
+static int VK_Shade_CanonAlphaGen( int g )
+{
+	if ( g < 0 ) return -1;
+	switch ( g ) {
+	case 16: return 15;	/* same as AGEN_CONSTANT */
+	case 0: case 2: case 3: case 4: case 5: case 6: case 7: case 8:
+	case 13: case 14: case 15: case 18: case 19: case 20:
+	case 21: case 22: case 23: case 33: case 34: case 39:
+		return g;
+	default:
+		return 1;	/* no-op (AGEN_SKIP) */
+	}
+}
+
+static int VK_Shade_CanonTCGen0( int g )
+{
+	if ( g < 0 ) return -1;
+	return ( g >= 1 && g <= 9 ) ? g : 3;
+}
+
+static int VK_Shade_CanonTCGen1( int g )
+{
+	if ( g < 0 ) return -1;
+	switch ( g ) {
+	case 1: case 2: case 3: case 4: case 5: case 9:
+		return g;
+	default:
+		return 3;
+	}
+}
+
+static uint64_t VK_Shade_PackSpec( const vkShadeSpecData_t *s )
+{
+	uint64_t k = 0;
+	uint64_t at = ( s->alphaTest == 0 ) ? 0u : ( s->alphaTest == 1 ) ? 1u :
+				  ( s->alphaTest == 2 ) ? 2u : ( s->alphaTest == 4 ) ? 3u : 7u;
+	uint64_t cp = ( s->clipPlane == 0 ) ? 0u : ( s->clipPlane > 0 ) ? 1u : 3u;
+	uint64_t fm = ( s->fogMode == 0 ) ? 0u : ( s->fogMode == 2 ) ? 1u : 3u;
+	uint64_t fl = ( s->flatMode >= 0 && s->flatMode <= 2 ) ? (uint64_t)s->flatMode : 3u;
+	uint64_t cg = ( s->colorGen >= 0 && s->colorGen <= 30 ) ? (uint64_t)s->colorGen : 31u;
+	uint64_t ag = ( s->alphaGen >= 0 && s->alphaGen <= 62 ) ? (uint64_t)s->alphaGen : 63u;
+	uint64_t ac = ( s->acff >= 0 && s->acff <= 3 ) ? (uint64_t)s->acff : 7u;
+	uint64_t t0 = ( s->tcGen0 >= 0 && s->tcGen0 <= 14 ) ? (uint64_t)s->tcGen0 : 15u;
+	uint64_t t1 = ( s->tcGen1 >= 0 && s->tcGen1 <= 14 ) ? (uint64_t)s->tcGen1 : 15u;
+	uint64_t fa = ( s->forceAlpha == 0 ) ? 0u : ( s->forceAlpha > 0 ) ? 1u : 3u;
+
+	k |= ( at << 0 );
+	k |= ( cp << 3 );
+	k |= ( fm << 5 );
+	k |= ( fl << 7 );
+	k |= ( cg << 9 );
+	k |= ( ag << 14 );
+	k |= ( ac << 20 );
+	k |= ( t0 << 23 );
+	k |= ( t1 << 27 );
+	k |= ( fa << 31 );
+	return k;
+}
+
+static void VK_Shade_UnpackSpec( uint64_t k, vkShadeSpecData_t *s )
+{
+	unsigned at = (unsigned)( ( k >> 0 ) & 7u );
+	unsigned cp = (unsigned)( ( k >> 3 ) & 3u );
+	unsigned fm = (unsigned)( ( k >> 5 ) & 3u );
+	unsigned fl = (unsigned)( ( k >> 7 ) & 3u );
+	unsigned cg = (unsigned)( ( k >> 9 ) & 31u );
+	unsigned ag = (unsigned)( ( k >> 14 ) & 63u );
+	unsigned ac = (unsigned)( ( k >> 20 ) & 7u );
+	unsigned t0 = (unsigned)( ( k >> 23 ) & 15u );
+	unsigned t1 = (unsigned)( ( k >> 27 ) & 15u );
+	unsigned fa = (unsigned)( ( k >> 31 ) & 3u );
+
+	s->alphaTest  = ( at == 0u ) ? 0 : ( at == 1u ) ? 1 : ( at == 2u ) ? 2 : ( at == 3u ) ? 4 : -1;
+	s->clipPlane  = ( cp == 0u ) ? 0 : ( cp == 1u ) ? 1 : -1;
+	s->fogMode    = ( fm == 0u ) ? 0 : ( fm == 1u ) ? 2 : -1;
+	s->flatMode   = ( fl <= 2u ) ? (int32_t)fl : -1;
+	s->colorGen   = ( cg <= 30u ) ? (int32_t)cg : -1;
+	s->alphaGen   = ( ag <= 62u ) ? (int32_t)ag : -1;
+	s->acff       = ( ac <= 3u ) ? (int32_t)ac : -1;
+	s->tcGen0     = ( t0 <= 14u ) ? (int32_t)t0 : -1;
+	s->tcGen1     = ( t1 <= 14u ) ? (int32_t)t1 : -1;
+	s->forceAlpha = ( fa == 0u ) ? 0 : ( fa == 1u ) ? 1 : -1;
+}
+
+static const unsigned char *VK_Shade_LiveUboBytes( int *validBytesOut )
+{
+	int slot = VK_Shade_CommandBufferSlot();
+
+	if ( slot >= 0 && slot < VK_FRAMES_IN_FLIGHT && vk_shadeUboLastValid[slot] && !s_uboDirty ) {
+		*validBytesOut = VK_UBO_SIZE_PAD;
+		return vk_shadeUboShadow[slot];
+	}
+	*validBytesOut = s_uboHighWater;
+	return s_ubo;
+}
+
+static int VK_Shade_ReadUboInt( const unsigned char *buf, int validBytes, int off )
+{
+	int v = 0;
+
+	if ( off < 0 || off + (int)sizeof( int ) > validBytes ) {
+		return 0;
+	}
+	memcpy( &v, buf + off, sizeof( v ) );
+	return v;
+}
+
+static float VK_Shade_ReadUboFloat( const unsigned char *buf, int validBytes, int off )
+{
+	float v = 0.0f;
+
+	if ( off < 0 || off + (int)sizeof( float ) > validBytes ) {
+		return 0.0f;
+	}
+	memcpy( &v, buf + off, sizeof( v ) );
+	return v;
+}
+
+/* Derive canonical specialization key from the live UBO staging block so
+   every compiled pipeline matches the exact active modes without dead branches
+   or unconditional discard instructions (restoring hardware Early-Z on TBDR). */
+static uint64_t VK_Shade_CurrentSpecKey( int family, unsigned defines )
+{
+	vkShadeSpecData_t	s;
+	int					validBytes = 0;
+	const unsigned char *buf = VK_Shade_LiveUboBytes( &validBytes );
+	int					at, cp, fm, fl;
+
+	s.alphaTest = -1;
+	s.clipPlane = -1;
+	s.fogMode = -1;
+	s.flatMode = -1;
+	s.colorGen = -1;
+	s.alphaGen = -1;
+	s.acff = -1;
+	s.tcGen0 = -1;
+	s.tcGen1 = -1;
+	s.forceAlpha = -1;
+
+	cp = VK_Shade_ReadUboInt( buf, validBytes, VK_UBO_OFF_U_CLIPPLANEENABLE ) != 0 ? 1 : 0;
+	at = VK_Shade_ReadUboInt( buf, validBytes, VK_UBO_OFF_U_ALPHATEST );
+	if ( at != 0 && at != 1 && at != 2 && at != 4 ) {
+		at = 0;
+	}
+
+	if ( family == VK_SHADER_FAM_STAGE ) {
+		qboolean tighten = ( vk_numShadePipelines >= VK_SHADE_PIPELINES - 512 ) ? qtrue : qfalse;
+
+		fm = ( VK_Shade_ReadUboInt( buf, validBytes, VK_UBO_OFF_U_FOGMODE ) == 2 ) ? 2 : 0;
+		fl = VK_Shade_ReadUboInt( buf, validBytes, VK_UBO_OFF_U_FLATMODE );
+		if ( fl < 0 || fl > 2 ) fl = 0;
+
+		s.alphaTest = at;
+		s.clipPlane = cp;
+		s.fogMode = fm;
+		s.flatMode = fl;
+		{
+			int acff = VK_Shade_ReadUboInt( buf, validBytes, VK_UBO_OFF_U_ACFF );
+			s.acff = ( acff >= 0 && acff <= 3 ) ? acff : 0;
+		}
+		s.forceAlpha = ( VK_Shade_ReadUboFloat( buf, validBytes, VK_UBO_OFF_U_FORCEALPHA ) >= 0.0f ) ? 1 : 0;
+
+		if ( !tighten ) {
+			if ( defines & VKP_RGBAGEN ) {
+				s.colorGen = VK_Shade_CanonColorGen( VK_Shade_ReadUboInt( buf, validBytes, VK_UBO_OFF_U_COLORGEN ) );
+				s.alphaGen = VK_Shade_CanonAlphaGen( VK_Shade_ReadUboInt( buf, validBytes, VK_UBO_OFF_U_ALPHAGEN ) );
+			}
+			if ( defines & VKP_TCGEN0 ) {
+				s.tcGen0 = VK_Shade_CanonTCGen0( VK_Shade_ReadUboInt( buf, validBytes, VK_UBO_OFF_U_TCGEN0 ) );
+			}
+			if ( ( defines & VKP_LIGHTMAP ) && ( defines & VKP_TCGEN1 ) ) {
+				s.tcGen1 = VK_Shade_CanonTCGen1( VK_Shade_ReadUboInt( buf, validBytes, VK_UBO_OFF_U_TCGEN1 ) );
+			}
+		}
+	} else if ( family == VK_SHADER_FAM_2D ) {
+		s.alphaTest = at;
+	} else if ( family == VK_SHADER_FAM_SPRITE ) {
+		s.alphaTest = at;
+		s.clipPlane = cp;
+	} else {
+		/* DLIGHT, SKY, SUNFLARE, SHADOW, WIRE */
+		s.clipPlane = cp;
+	}
+
+	return VK_Shade_PackSpec( &s );
+}
+
 static qboolean	s_shadeDeferred;
 
 static void VK_Shade_BuildNote( const char *shader, unsigned stateBits, int family,
@@ -2890,14 +3137,21 @@ static void VK_Shade_BuildNote( const char *shader, unsigned stateBits, int fami
 static qboolean VK_Shade_WarmOn( void );
 static qboolean VK_Shade_DeferRegister( const char *shader, unsigned stateBits, int family,
 										unsigned defines, cullType_t cull, qboolean polygonOffset,
-										int topology );
+										int topology, uint64_t specKey );
 
 VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family,
 							  unsigned defines, cullType_t cull,
-							  qboolean polygonOffset, int topology )
+							  qboolean polygonOffset, int topology, uint64_t specKey )
 {
 	VkGraphicsPipelineCreateInfo info;
 	VkPipelineShaderStageCreateInfo stages[2];
+	vkShadeSpecData_t specData;
+	VkSpecializationMapEntry vertSpecEntries[8];
+	VkSpecializationMapEntry fragSpecEntries[4];
+	VkSpecializationInfo vertSpecInfo;
+	VkSpecializationInfo fragSpecInfo;
+	uint32_t vertSpecCount = 0;
+	uint32_t fragSpecCount = 0;
 	VkVertexInputBindingDescription binding;
 	VkVertexInputAttributeDescription attribs[5];
 	VkPipelineVertexInputStateCreateInfo vertexInput;
@@ -2916,7 +3170,7 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 	long long buildT0;
 	unsigned srcNibble, dstNibble;
 	uint32_t attribCount;
-	uintptr_t pkey[6];
+	uintptr_t pkey[8];
 	unsigned phash;
 	int newIndex;
 	int probe;
@@ -2936,7 +3190,9 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 	pkey[0] = stateBits;      pkey[1] = (uintptr_t)family;
 	pkey[2] = defines;        pkey[3] = (uintptr_t)cull;
 	pkey[4] = polygonOffset;  pkey[5] = (uintptr_t)topology;
-	phash = VK_Shade_HashWords( pkey, 6 ) & VK_SHADE_HASH_MASK;
+	pkey[6] = (uintptr_t)( specKey & 0xffffffffu );
+	pkey[7] = (uintptr_t)( specKey >> 32 );
+	phash = VK_Shade_HashWords( pkey, 8 ) & VK_SHADE_HASH_MASK;
 
 	/* the probe comes first and a hit returns before the program lookup: the key carries the family and the permutation bits, the module
 	   lookup's whole input, so a built pipeline proves the modules.  The census is unchanged: a hit still counts a request. */
@@ -2951,7 +3207,8 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 			 && vk_shadePipelines[at].family == family && vk_shadePipelines[at].defines == defines
 			 && vk_shadePipelines[at].cull == cull
 			 && vk_shadePipelines[at].polygonOffset == polygonOffset
-			 && vk_shadePipelines[at].topology == topology ) {
+			 && vk_shadePipelines[at].topology == topology
+			 && vk_shadePipelines[at].specKey == specKey ) {
 			return vk_shadePipelines[at].pipeline;
 		}
 	}
@@ -2970,7 +3227,7 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 	/* A pass is recording, so a build here parks the walk thread and the front end behind it: the key is parked for the next walk's slice and this
 	   surface skips one frame.  Warm off or a full park table means today's build, which draws the same surface one frame earlier. */
 	if ( vk.passOpen && VK_Shade_WarmOn()
-		 && VK_Shade_DeferRegister( shader, stateBits, family, defines, cull, polygonOffset, topology ) ) {
+		 && VK_Shade_DeferRegister( shader, stateBits, family, defines, cull, polygonOffset, topology, specKey ) ) {
 		s_shadeDeferred = qtrue;
 		return VK_NULL_HANDLE;
 	}
@@ -3077,15 +3334,65 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 	dynamic.dynamicStateCount = 2;
 	dynamic.pDynamicStates = dynamicStates;
 
+	VK_Shade_UnpackSpec( specKey, &specData );
+	memset( &vertSpecInfo, 0, sizeof( vertSpecInfo ) );
+	memset( &fragSpecInfo, 0, sizeof( fragSpecInfo ) );
+	if ( family == VK_SHADER_FAM_STAGE ) {
+		vertSpecEntries[0].constantID = 1; vertSpecEntries[0].offset = offsetof( vkShadeSpecData_t, clipPlane );  vertSpecEntries[0].size = sizeof( int32_t );
+		vertSpecEntries[1].constantID = 2; vertSpecEntries[1].offset = offsetof( vkShadeSpecData_t, fogMode );    vertSpecEntries[1].size = sizeof( int32_t );
+		vertSpecEntries[2].constantID = 4; vertSpecEntries[2].offset = offsetof( vkShadeSpecData_t, colorGen );   vertSpecEntries[2].size = sizeof( int32_t );
+		vertSpecEntries[3].constantID = 5; vertSpecEntries[3].offset = offsetof( vkShadeSpecData_t, alphaGen );   vertSpecEntries[3].size = sizeof( int32_t );
+		vertSpecEntries[4].constantID = 6; vertSpecEntries[4].offset = offsetof( vkShadeSpecData_t, acff );       vertSpecEntries[4].size = sizeof( int32_t );
+		vertSpecEntries[5].constantID = 7; vertSpecEntries[5].offset = offsetof( vkShadeSpecData_t, tcGen0 );     vertSpecEntries[5].size = sizeof( int32_t );
+		vertSpecEntries[6].constantID = 8; vertSpecEntries[6].offset = offsetof( vkShadeSpecData_t, tcGen1 );     vertSpecEntries[6].size = sizeof( int32_t );
+		vertSpecEntries[7].constantID = 9; vertSpecEntries[7].offset = offsetof( vkShadeSpecData_t, forceAlpha ); vertSpecEntries[7].size = sizeof( int32_t );
+		vertSpecCount = 8;
+
+		fragSpecEntries[0].constantID = 0; fragSpecEntries[0].offset = offsetof( vkShadeSpecData_t, alphaTest );  fragSpecEntries[0].size = sizeof( int32_t );
+		fragSpecEntries[1].constantID = 1; fragSpecEntries[1].offset = offsetof( vkShadeSpecData_t, clipPlane );  fragSpecEntries[1].size = sizeof( int32_t );
+		fragSpecEntries[2].constantID = 2; fragSpecEntries[2].offset = offsetof( vkShadeSpecData_t, fogMode );    fragSpecEntries[2].size = sizeof( int32_t );
+		fragSpecEntries[3].constantID = 3; fragSpecEntries[3].offset = offsetof( vkShadeSpecData_t, flatMode );   fragSpecEntries[3].size = sizeof( int32_t );
+		fragSpecCount = 4;
+	} else if ( family == VK_SHADER_FAM_2D ) {
+		fragSpecEntries[0].constantID = 0; fragSpecEntries[0].offset = offsetof( vkShadeSpecData_t, alphaTest );  fragSpecEntries[0].size = sizeof( int32_t );
+		fragSpecCount = 1;
+	} else if ( family == VK_SHADER_FAM_SPRITE ) {
+		vertSpecEntries[0].constantID = 1; vertSpecEntries[0].offset = offsetof( vkShadeSpecData_t, clipPlane );  vertSpecEntries[0].size = sizeof( int32_t );
+		vertSpecCount = 1;
+		fragSpecEntries[0].constantID = 0; fragSpecEntries[0].offset = offsetof( vkShadeSpecData_t, alphaTest );  fragSpecEntries[0].size = sizeof( int32_t );
+		fragSpecEntries[1].constantID = 1; fragSpecEntries[1].offset = offsetof( vkShadeSpecData_t, clipPlane );  fragSpecEntries[1].size = sizeof( int32_t );
+		fragSpecCount = 2;
+	} else {
+		vertSpecEntries[0].constantID = 1; vertSpecEntries[0].offset = offsetof( vkShadeSpecData_t, clipPlane );  vertSpecEntries[0].size = sizeof( int32_t );
+		vertSpecCount = 1;
+		fragSpecEntries[0].constantID = 1; fragSpecEntries[0].offset = offsetof( vkShadeSpecData_t, clipPlane );  fragSpecEntries[0].size = sizeof( int32_t );
+		fragSpecCount = 1;
+	}
+
+	if ( vertSpecCount > 0 ) {
+		vertSpecInfo.mapEntryCount = vertSpecCount;
+		vertSpecInfo.pMapEntries = vertSpecEntries;
+		vertSpecInfo.dataSize = sizeof( specData );
+		vertSpecInfo.pData = &specData;
+	}
+	if ( fragSpecCount > 0 ) {
+		fragSpecInfo.mapEntryCount = fragSpecCount;
+		fragSpecInfo.pMapEntries = fragSpecEntries;
+		fragSpecInfo.dataSize = sizeof( specData );
+		fragSpecInfo.pData = &specData;
+	}
+
 	memset( stages, 0, sizeof( stages ) );
 	stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
 	stages[0].module = vert;
 	stages[0].pName = "main";
+	stages[0].pSpecializationInfo = ( vertSpecCount > 0 ) ? &vertSpecInfo : NULL;
 	stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 	stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
 	stages[1].module = frag;
 	stages[1].pName = "main";
+	stages[1].pSpecializationInfo = ( fragSpecCount > 0 ) ? &fragSpecInfo : NULL;
 
 	memset( &info, 0, sizeof( info ) );
 	info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -3117,6 +3424,7 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 	slot->cull = cull;
 	slot->polygonOffset = polygonOffset;
 	slot->topology = topology;
+	slot->specKey = specKey;
 	slot->used = qtrue;
 	for ( probe = 0; probe < VK_SHADE_HASH_SIZE; probe++ ) {
 		int *at = &vk_shadePipelineHash[( phash + probe ) & VK_SHADE_HASH_MASK];
@@ -3197,6 +3505,7 @@ static qboolean VK_Shade_RewriteImages( int at )
 		writes[i].pImageInfo = &images[i];
 	}
 	qvk.UpdateDescriptorSets( vk.device, 3, writes, 0, NULL );
+	if ( vkProf.enabled ) vkProf.setRewrites++;
 
 	key->gen = VK_Draw_TextureGen();
 	return qtrue;
@@ -3407,6 +3716,7 @@ typedef struct {
 /* The bind carries a stage's program and textures and answers whether a pipeline is bound. */
 qboolean VK_Shade_Bind( VkCommandBuffer cmd, const shader_t *shader )
 {
+	long long	bindT0 = vkProf.enabled ? BE_Microseconds64() : 0;
 	VkImageView v0 = VK_NULL_HANDLE, v1 = VK_NULL_HANDLE, wave = VK_NULL_HANDLE;
 	VkSampler waveSampler = VK_NULL_HANDLE;
 	VkPipeline pipeline;
@@ -3427,9 +3737,12 @@ qboolean VK_Shade_Bind( VkCommandBuffer cmd, const shader_t *shader )
 		return qfalse;
 	}
 	family = VK_Family_Of( s_shade.prog->defines );
-	pipeline = VK_Shade_Pipeline( shader ? shader->name : "(null)", s_shade.stateBits, family,
-								  s_shade.prog->defines,
-								  s_shade.cull, s_shade.polygonOffset, s_shade.topology );
+	{
+		uint64_t specKey = VK_Shade_CurrentSpecKey( family, s_shade.prog->defines & ~VKP_FAMILY_MASK );
+		pipeline = VK_Shade_Pipeline( shader ? shader->name : "(null)", s_shade.stateBits, family,
+									  s_shade.prog->defines,
+									  s_shade.cull, s_shade.polygonOffset, s_shade.topology, specKey );
+	}
 	if ( pipeline == VK_NULL_HANDLE ) {
 		s_frameShadeDrops++;
 		return qfalse;
@@ -3467,7 +3780,9 @@ qboolean VK_Shade_Bind( VkCommandBuffer cmd, const shader_t *shader )
 		return qfalse;
 	}
 	{
+		long long u0 = vkProf.enabled ? BE_Microseconds64() : 0;
 		VkDeviceSize slice = VK_Shade_WriteUBO();
+		if ( vkProf.enabled ) vkProf.uboWriteUs += BE_Microseconds64() - u0;
 
 		if ( slice == ( VkDeviceSize )-1 ) {
 			s_frameShadeDrops++;
@@ -3477,6 +3792,7 @@ qboolean VK_Shade_Bind( VkCommandBuffer cmd, const shader_t *shader )
 	}
 	VK_Draw_BindPipeline( cmd, pipeline );
 	VK_Draw_BindSet( cmd, vk_shadeLayout, set, uboOffset, 1 );
+	if ( vkProf.enabled ) vkProf.shadeBindUs += BE_Microseconds64() - bindT0;
 	return qtrue;
 }
 
@@ -4182,6 +4498,7 @@ typedef struct {
 	cullType_t	cull;
 	qboolean	polygonOffset;
 	int			topology;
+	uint64_t	specKey;
 	char		shader[VK_SHADE_DEFER_NAME];
 } vkShadeDefer_t;
 
@@ -4195,7 +4512,7 @@ static qboolean VK_Shade_WarmOn( void )
 
 static qboolean VK_Shade_DeferRegister( const char *shader, unsigned stateBits, int family,
 										unsigned defines, cullType_t cull, qboolean polygonOffset,
-										int topology )
+										int topology, uint64_t specKey )
 {
 	vkShadeDefer_t *d;
 	int i;
@@ -4203,7 +4520,8 @@ static qboolean VK_Shade_DeferRegister( const char *shader, unsigned stateBits, 
 	for ( i = 0; i < s_shadeDeferCount; i++ ) {
 		d = &s_shadeDefer[i];
 		if ( d->stateBits == stateBits && d->family == family && d->defines == defines
-			 && d->cull == cull && d->polygonOffset == polygonOffset && d->topology == topology ) {
+			 && d->cull == cull && d->polygonOffset == polygonOffset && d->topology == topology
+			 && d->specKey == specKey ) {
 			return qtrue;
 		}
 	}
@@ -4219,6 +4537,7 @@ static qboolean VK_Shade_DeferRegister( const char *shader, unsigned stateBits, 
 	d->cull = cull;
 	d->polygonOffset = polygonOffset;
 	d->topology = topology;
+	d->specKey = specKey;
 	Q_strncpyz( d->shader, shader ? shader : "(null)", sizeof( d->shader ) );
 
 	return qtrue;
@@ -4241,7 +4560,7 @@ static void VK_Shade_DeferDrain( int budgetMsec )
 		vkShadeDefer_t *d = &s_shadeDefer[i];
 
 		VK_Shade_Pipeline( d->shader, d->stateBits, d->family, d->defines,
-						   d->cull, d->polygonOffset, d->topology );
+						   d->cull, d->polygonOffset, d->topology, d->specKey );
 
 		if ( BE_Microseconds64() - t0 >= ( long long )budgetMsec * 1000LL ) {
 			i++;
@@ -4258,8 +4577,47 @@ static void VK_Shade_BuildNote( const char *shader, unsigned stateBits, int fami
 								unsigned defines, long long usec )
 { s_warmNewPipelines++; }
 
+static uint64_t VK_Shade_WarmSpecKey( const shaderStage_t *pStage, unsigned defines,
+									  qboolean isLightmappedMT, qboolean forceAlpha )
+{
+	vkShadeSpecData_t	s;
+	qboolean			cpuColor = VK_StageNeedsCPUColor( pStage );
+	qboolean			cpuTexCoords = VK_StageNeedsCPUTexCoords( pStage );
+	unsigned			d = defines & ~VKP_FAMILY_MASK;
+
+	s.alphaTest = VK_AlphaTestForState( (unsigned long)pStage->stateBits );
+	s.clipPlane = 0;
+	s.fogMode = 0;
+	s.flatMode = 0;
+	s.colorGen = -1;
+	s.alphaGen = -1;
+	s.acff = ( isLightmappedMT || cpuColor ) ? 0 : (int32_t)pStage->acff;
+	if ( s.acff < 0 || s.acff > 3 ) s.acff = 0;
+	s.tcGen0 = -1;
+	s.tcGen1 = -1;
+	s.forceAlpha = forceAlpha ? 1 : 0;
+
+	if ( d & VKP_RGBAGEN ) {
+		if ( isLightmappedMT ) {
+			s.colorGen = VK_Shade_CanonColorGen( (int)CGEN_EXACT_VERTEX );
+			s.alphaGen = VK_Shade_CanonAlphaGen( (int)AGEN_SKIP );
+		} else {
+			s.colorGen = VK_Shade_CanonColorGen( cpuColor ? (int)CGEN_EXACT_VERTEX : (int)pStage->rgbGen );
+			s.alphaGen = VK_Shade_CanonAlphaGen( cpuColor ? (int)AGEN_SKIP : (int)pStage->alphaGen );
+		}
+	}
+	if ( d & VKP_TCGEN0 ) {
+		s.tcGen0 = VK_Shade_CanonTCGen0( cpuTexCoords ? (int)TCGEN_TEXTURE : (int)pStage->bundle[0].tcGen );
+	}
+	if ( ( d & VKP_LIGHTMAP ) && ( d & VKP_TCGEN1 ) ) {
+		s.tcGen1 = VK_Shade_CanonTCGen1( cpuTexCoords ? (int)TCGEN_TEXTURE : (int)pStage->bundle[1].tcGen );
+	}
+	return VK_Shade_PackSpec( &s );
+}
+
 static qboolean VK_Shade_WarmKey( const char *name, unsigned stateBits, unsigned defines,
-								  cullType_t cull, qboolean polygonOffset, int topology )
+								  cullType_t cull, qboolean polygonOffset, int topology,
+								  uint64_t specKey )
 {
 	VkShaderModule v, f;
 
@@ -4269,7 +4627,7 @@ static qboolean VK_Shade_WarmKey( const char *name, unsigned stateBits, unsigned
 		return qfalse;
 	}
 	if ( VK_Shade_Pipeline( name, stateBits, VK_Family_Of( defines ), defines,
-							cull, polygonOffset, topology ) != VK_NULL_HANDLE ) {
+							cull, polygonOffset, topology, specKey ) != VK_NULL_HANDLE ) {
 		s_warmBuilt++;
 		return qtrue;
 	}
@@ -4330,9 +4688,11 @@ static void VK_Shade_WarmStageList( const shader_t *shader, shaderStage_t *const
 				  | VK_TexEnvForStage( pStage, shader );
 
 		VK_Shade_WarmKey( shader->name, pStage->stateBits, defines, shader->cullType,
-						  shader->polygonOffset, VK_IMM_TRIANGLES );
+						  shader->polygonOffset, VK_IMM_TRIANGLES,
+						  VK_Shade_WarmSpecKey( pStage, defines, qfalse, qfalse ) );
 		VK_Shade_WarmKey( shader->name, VK_Shade_WarmFadeBits( pStage->stateBits ), defines,
-						  shader->cullType, shader->polygonOffset, VK_IMM_TRIANGLES );
+						  shader->cullType, shader->polygonOffset, VK_IMM_TRIANGLES,
+						  VK_Shade_WarmSpecKey( pStage, defines, qfalse, qtrue ) );
 	}
 }
 
@@ -4364,17 +4724,21 @@ static void VK_Shade_WarmShader( const shader_t *shader )
 		if ( shader->optimalStageIteratorFunc == RB_StageIteratorLightmappedMultitextureUnfogged ) {
 			/* single pass, single state word, its own permutation */
 			if ( s == 0 ) {
+				unsigned mtDefines = defines | VKP_LIGHTMAP_MT;
 				VK_Shade_WarmKey( shader->name, VKS_DEPTHMASK_TRUE,
-								  defines | VKP_LIGHTMAP_MT, shader->cullType,
-								  shader->polygonOffset, VK_IMM_TRIANGLES );
+								  mtDefines, shader->cullType,
+								  shader->polygonOffset, VK_IMM_TRIANGLES,
+								  VK_Shade_WarmSpecKey( pStage, mtDefines, qtrue, qfalse ) );
 			}
 			continue;
 		}
 
 		VK_Shade_WarmKey( shader->name, pStage->stateBits, defines, shader->cullType,
-						  shader->polygonOffset, VK_IMM_TRIANGLES );
+						  shader->polygonOffset, VK_IMM_TRIANGLES,
+						  VK_Shade_WarmSpecKey( pStage, defines, qfalse, qfalse ) );
 		VK_Shade_WarmKey( shader->name, VK_Shade_WarmFadeBits( pStage->stateBits ), defines,
-						  shader->cullType, shader->polygonOffset, VK_IMM_TRIANGLES );
+						  shader->cullType, shader->polygonOffset, VK_IMM_TRIANGLES,
+						  VK_Shade_WarmSpecKey( pStage, defines, qfalse, qtrue ) );
 	}
 
 	/* RB_StageIteratorGeneric swaps in these lists when the surface has a fog

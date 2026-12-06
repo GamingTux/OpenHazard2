@@ -1405,6 +1405,10 @@ static void SMP_TexCacheProbeRow(const char* imgName, const smpTexCacheResult_t*
 	const char*		store;
 	int				i;
 
+	if ( !r_developer || !r_developer->integer ) {
+		return;
+	}
+
 	for (i = 0; i < s_count; i++) {
 		if (!strcmp(s_seen[i], imgName)) {
 			return;
@@ -1681,22 +1685,38 @@ image_t* R_CreateImageOld(
 		   chosen.  Asking for S3TC that a device (a mobile tile renderer with
 		   ASTC but no BC) does not have must not leave an RGBA8 image fed with
 		   block data: that copy is the device-lost. */
-		format = VK_Texture_FormatFor( vkCompressMode ? vkCompressMode : VK_TF_RGBA8, &supported );
+		{
+			int reqFormat = VK_TF_RGBA8;
+
+			if ( vkCompressMode ) {
+				if ( vkConfig.textureCompression != TC_NONE ) {
+					reqFormat = vkCompressMode;
+				} else if ( smp_texTranscode == SMP_TEXC_ASTC_4x4 ) {
+					reqFormat = VK_TF_ASTC_4x4;
+				} else if ( smp_texTranscode == SMP_TEXC_ETC2_RGBA8 ) {
+					reqFormat = VK_TF_ETC2_RGBA8;
+				}
+			}
+			format = VK_Texture_FormatFor( reqFormat, &supported );
+		}
 
 		if ( vkCompressMode && supported ) {
 			if ( vkConfig.textureCompression != TC_NONE ) {
 				UploadCompressedDims( width, height, iMipmapsAvailable,
 									  picmip, NULL, &upW, &upH );
 				compressed = qtrue;
+				mipLevels = SMP_MipLevelCount( upW, upH );
 			} else if ( smp_texTranscode != SMP_TEXC_NONE ) {
 				UploadTranscodedDims( width, height, iMipmapsAvailable,
 									  picmip, NULL, &upW, &upH );
 				compressed = qtrue;
+				/* UploadTranscoded only uploads level 0 when numMipmaps == 0. */
+				mipLevels = numMipmaps ? SMP_MipLevelCount( upW, upH ) : 1;
 			}
 		}
 
 		if ( compressed ) {
-			mipLevels = SMP_MipLevelCount( upW, upH );
+			/* mipLevels already set above to match UploadCompressed / UploadTranscoded */
 		} else if ( vkCompressMode ) {
 			/* the device has no format for the source: the image is RGBA8 and
 			   the upload decodes the chain into it */

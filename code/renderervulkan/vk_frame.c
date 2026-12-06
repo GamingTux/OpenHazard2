@@ -174,6 +174,8 @@ qboolean VK_Frame_Init( void )
    every driver and costs one host call per frame. */
 static qboolean		s_flareQueryValid[VK_FRAMES_IN_FLIGHT][VK_FLARE_QUERIES];
 static unsigned int	s_flareQuerySamples[VK_FRAMES_IN_FLIGHT][VK_FLARE_QUERIES];
+static qboolean		s_flareQueryDirty[VK_FRAMES_IN_FLIGHT];
+static qboolean		s_flareQueryInitialized[VK_FRAMES_IN_FLIGHT];
 
 void VK_Flare_QueryCollect( int slot )
 {
@@ -183,6 +185,10 @@ void VK_Flare_QueryCollect( int slot )
 	int			i;
 
 	if ( slot < 0 || slot >= VK_FRAMES_IN_FLIGHT ) {
+		return;
+	}
+
+	if ( !s_flareQueryDirty[slot] ) {
 		return;
 	}
 
@@ -218,8 +224,17 @@ void VK_Flare_QueryReset( int slot )
 		return;
 	}
 
+	/* Skip the GPU query-pool reset job (which dispatches a compute shader on
+	   Mesa V3DV) when this slot armed no queries on its previous submission
+	   and has already been reset once. */
+	if ( s_flareQueryInitialized[slot] && !s_flareQueryDirty[slot] ) {
+		return;
+	}
+
 	qvk.CmdResetQueryPool( vk.commandBuffers[slot], vk.flareQueryPool,
 						   ( uint32_t )( slot * VK_FLARE_QUERIES ), VK_FLARE_QUERIES );
+	s_flareQueryInitialized[slot] = qtrue;
+	s_flareQueryDirty[slot] = qfalse;
 }
 
 qboolean VK_Flare_QueryArm( unsigned int index )
@@ -236,6 +251,7 @@ qboolean VK_Flare_QueryArm( unsigned int index )
 	}
 
 	qvk.CmdBeginQuery( cmd, vk.flareQueryPool, ( uint32_t )( vk.flareSlot * VK_FLARE_QUERIES + index ), 0 );
+	s_flareQueryDirty[vk.flareSlot] = qtrue;
 	return qtrue;
 }
 
@@ -278,6 +294,9 @@ void VK_Flare_QueryShutdown( void )
 		qvk.DestroyQueryPool( vk.device, vk.flareQueryPool, NULL );
 	}
 	vk.flareQueryPool = VK_NULL_HANDLE;
+	memset( s_flareQueryValid, 0, sizeof( s_flareQueryValid ) );
+	memset( s_flareQueryDirty, 0, sizeof( s_flareQueryDirty ) );
+	memset( s_flareQueryInitialized, 0, sizeof( s_flareQueryInitialized ) );
 }
 
 void VK_Frame_Shutdown( void )

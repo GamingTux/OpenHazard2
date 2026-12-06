@@ -2691,7 +2691,7 @@ void		VK_Shade_RegistrationReset( void );
 /* build a shader's stage pipelines before the draw that would build them */
 VkPipeline	VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family,
 							   unsigned defines, cullType_t cull,
-							   qboolean polygonOffset, int topology );
+							   qboolean polygonOffset, int topology, uint64_t specKey );
 void		VK_Shade_WarmReset( void );
 void		VK_Shade_WarmArm( void );
 int			VK_Shade_WarmRegistration( int budgetMsec );

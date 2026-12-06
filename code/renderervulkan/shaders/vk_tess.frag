@@ -7,12 +7,14 @@
  * renderer's own: 0 off, 1 GT0, 2 LT128, 4 GE128.
  */
 
+layout( constant_id = 0 ) const int k_AlphaTest = -1;
+
 layout( location = 0 ) in vec2 vTexCoord;
-layout( location = 1 ) in vec4 vColor;
+layout( location = 1 ) in mediump vec4 vColor;
 
-layout( binding = 0 ) uniform sampler2D uTexture;
+layout( binding = 0 ) uniform mediump sampler2D uTexture;
 
-layout( location = 0 ) out vec4 outColor;
+layout( location = 0 ) out mediump vec4 outColor;
 
 /* The same block the vertex stage declares: one push-constant range covers both
    stages, which is what the pipeline layout declares. */
@@ -24,18 +26,19 @@ layout( push_constant ) uniform Push
 
 void main()
 {
-	vec4 texel = texture( uTexture, vTexCoord );
-	vec4 colour = texel * vColor;
+	mediump vec4 texel = texture( uTexture, vTexCoord );
+	mediump vec4 colour = texel * vColor;
 
-	if ( pc.alphaTest.x == 1.0 ) {
+	int atest = ( k_AlphaTest >= 0 ) ? k_AlphaTest : int( pc.alphaTest.x );
+	if ( atest == 1 ) {
 		if ( !( colour.a > 0.0 ) ) {
 			discard;
 		}
-	} else if ( pc.alphaTest.x == 2.0 ) {
+	} else if ( atest == 2 ) {
 		if ( !( colour.a < 0.5 ) ) {
 			discard;
 		}
-	} else if ( pc.alphaTest.x == 4.0 ) {
+	} else if ( atest == 4 ) {
 		if ( !( colour.a >= 0.5 ) ) {
 			discard;
 		}

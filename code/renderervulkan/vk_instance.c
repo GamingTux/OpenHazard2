@@ -705,6 +705,22 @@ qboolean VK_Device_Create( void )
 
 	memset( &features2, 0, sizeof( features2 ) );
 	features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+	if ( qvk.GetPhysicalDeviceFeatures ) {
+		VkPhysicalDeviceFeatures avail;
+
+		memset( &avail, 0, sizeof( avail ) );
+		qvk.GetPhysicalDeviceFeatures( vk.physicalDevice, &avail );
+		vk.hasBC = avail.textureCompressionBC ? qtrue : qfalse;
+		vk.hasASTC = avail.textureCompressionASTC_LDR ? qtrue : qfalse;
+		vk.hasETC2 = avail.textureCompressionETC2 ? qtrue : qfalse;
+		vk.hasAnisotropy = avail.samplerAnisotropy ? qtrue : qfalse;
+		vk.maxAnisotropy = vk.hasAnisotropy ? vk.deviceProps.limits.maxSamplerAnisotropy : 1.0f;
+
+		features2.features.textureCompressionBC = avail.textureCompressionBC;
+		features2.features.textureCompressionASTC_LDR = avail.textureCompressionASTC_LDR;
+		features2.features.textureCompressionETC2 = avail.textureCompressionETC2;
+		features2.features.samplerAnisotropy = avail.samplerAnisotropy;
+	}
 	if ( vk.descriptorIndexing ) {
 		features2.pNext = &diFeatures;
 	}

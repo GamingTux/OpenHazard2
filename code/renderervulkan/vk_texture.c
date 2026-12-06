@@ -77,13 +77,19 @@ VkFormat VK_Texture_FormatFor( int internalFormat, qboolean *supported )
 
 	switch ( internalFormat ) {
 	case VK_TF_DXT1:
-		format = VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+		format = vk.hasBC ? VK_FORMAT_BC1_RGBA_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
 		break;
 	case VK_TF_DXT3:
-		format = VK_FORMAT_BC2_UNORM_BLOCK;
+		format = vk.hasBC ? VK_FORMAT_BC2_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
 		break;
 	case VK_TF_DXT5:
-		format = VK_FORMAT_BC3_UNORM_BLOCK;
+		format = vk.hasBC ? VK_FORMAT_BC3_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
+		break;
+	case VK_TF_ASTC_4x4:
+		format = vk.hasASTC ? VK_FORMAT_ASTC_4x4_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
+		break;
+	case VK_TF_ETC2_RGBA8:
+		format = vk.hasETC2 ? VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
 		break;
 		/* The module's names are the loaders' legacy values; an unknown one is
 		   named, not silently rounded to rgba8. */
@@ -126,7 +132,12 @@ VkFormat VK_Texture_FormatFor( int internalFormat, qboolean *supported )
 
 	if ( ( props.optimalTilingFeatures & VK_Texture_WantedFeatures() ) == VK_Texture_WantedFeatures() ) {
 		if ( supported ) {
-			*supported = qtrue;
+			/* Only report supported if the requested compressed format did not
+			   fall back to RGBA8 due to an absent device feature. */
+			qboolean requestedBlock = ( internalFormat == VK_TF_DXT1 || internalFormat == VK_TF_DXT3
+										|| internalFormat == VK_TF_DXT5 || internalFormat == VK_TF_ASTC_4x4
+										|| internalFormat == VK_TF_ETC2_RGBA8 ) ? qtrue : qfalse;
+			*supported = ( requestedBlock && format == VK_FORMAT_R8G8B8A8_UNORM ) ? qfalse : qtrue;
 		}
 	} else if ( format != VK_FORMAT_R8G8B8A8_UNORM ) {
 
@@ -462,7 +473,9 @@ static void VK_Texture_BlockShape( VkFormat format, int *bw, int *bh, int *block
 	switch ( format ) {
 	case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:	*bw = 4; *bh = 4; *blockBytes = 8;  break;
 	case VK_FORMAT_BC2_UNORM_BLOCK:
-	case VK_FORMAT_BC3_UNORM_BLOCK:			*bw = 4; *bh = 4; *blockBytes = 16; break;
+	case VK_FORMAT_BC3_UNORM_BLOCK:
+	case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
+	case VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK: *bw = 4; *bh = 4; *blockBytes = 16; break;
 	default:								*bw = 1; *bh = 1; *blockBytes = 4;  break;
 	}
 }
@@ -1523,7 +1536,9 @@ qboolean VK_Texture_ReadBlock( int handle, int x, int y, unsigned char out[4],
 		switch ( tex->format ) {
 		case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:	bw = 4; bh = 4; bytesPerTexel = 8;  break;
 		case VK_FORMAT_BC2_UNORM_BLOCK:
-		case VK_FORMAT_BC3_UNORM_BLOCK:			bw = 4; bh = 4; bytesPerTexel = 16; break;
+		case VK_FORMAT_BC3_UNORM_BLOCK:
+		case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
+		case VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK: bw = 4; bh = 4; bytesPerTexel = 16; break;
 		default:								break;
 		}
 		if ( bw > 1 ) {
@@ -1865,16 +1880,38 @@ qboolean VK_Texture_Sampler( qboolean clamp, qboolean mipmap, qboolean linear, V
 		return qfalse;
 	}
 
-	memset( &info, 0, sizeof( info ) );
-	info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-	info.magFilter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-	info.minFilter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-	info.mipmapMode = mipmap ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
-	info.addressModeU = clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
-	info.addressModeV = clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
-	info.addressModeW = clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
-	info.maxLod = mipmap ? VK_LOD_CLAMP_NONE : 0.0f;
-	info.anisotropyEnable = VK_FALSE;
+	{
+		static cvar_t *s_vkTrilinear = NULL;
+		static cvar_t *s_vkAniso = NULL;
+		qboolean trilinear;
+		float aniso = 0.0f;
+
+		if ( !s_vkTrilinear && ri.Cvar_Get ) {
+			/* Default bilinear mipmapping (1x TMU fetch on VideoCore VII / TBDR;
+			   trilinear doubles TMU sample bandwidth). Set r_vkTrilinear 1 for trilinear. */
+			s_vkTrilinear = ri.Cvar_Get( "r_vkTrilinear", "0", CVAR_ARCHIVE );
+			s_vkAniso = ri.Cvar_Get( "r_ext_max_anisotropy", "2", CVAR_ARCHIVE );
+		}
+		trilinear = ( mipmap && s_vkTrilinear && s_vkTrilinear->integer ) ? qtrue : qfalse;
+		if ( mipmap && linear && vk.hasAnisotropy && s_vkAniso && s_vkAniso->value > 1.0f ) {
+			aniso = s_vkAniso->value;
+			if ( aniso > vk.maxAnisotropy ) {
+				aniso = vk.maxAnisotropy;
+			}
+		}
+
+		memset( &info, 0, sizeof( info ) );
+		info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+		info.magFilter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+		info.minFilter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+		info.mipmapMode = trilinear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+		info.addressModeU = clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+		info.addressModeV = clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+		info.addressModeW = clamp ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+		info.maxLod = mipmap ? VK_LOD_CLAMP_NONE : 0.0f;
+		info.anisotropyEnable = ( aniso > 1.0f ) ? VK_TRUE : VK_FALSE;
+		info.maxAnisotropy = ( aniso > 1.0f ) ? aniso : 1.0f;
+	}
 
 	if ( !VK_Guard_Result( VK_GSITE_DESCRIPTOR,
 						   qvk.CreateSampler( vk.device, &info, NULL, &vk_samplers[vk_numSamplers].sampler ),

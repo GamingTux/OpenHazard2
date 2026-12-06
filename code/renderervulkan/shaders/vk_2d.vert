@@ -5,7 +5,7 @@ layout(location = 2) in vec4 a_Color;
 
 
 
-layout(location = 1) out vec4 v_Color;
+layout(location = 1) out mediump vec4 v_Color;
 layout(location = 2) out vec2 v_TexCoord0;
 
 void main()

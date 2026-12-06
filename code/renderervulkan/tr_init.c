@@ -413,9 +413,11 @@ void R_Init( void )
 	   r_vkSafeMode 1 outranks the crash marker, and the row names its cause. */
 	s_vkSafeMode = ri.Cvar_Get( "r_vkSafeMode", "0", 0 );
 	if ( s_vkSafeMode->integer || VK_SafeModeMarkerPresent() ) {
+		vk.safeMode = qtrue;
 		vkConfig.textureCompression = TC_NONE;
 
 	} else {
+		vk.safeMode = qfalse;
 		vkConfig.textureCompression = TC_S3TC;
 	}
 	/* armed in both arms: the first present clears the marker, so a crash costs
