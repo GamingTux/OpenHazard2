@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenHazard2 — Native 64-Bit Vulkan Port &amp; Remaster of Star Trek: Elite Force II</title>
+  <meta name="description" content="OpenHazard2 is a native 64-bit Vulkan port and enhancement of Star Trek: Elite Force II (Singleplayer, Internet &amp; LAN Multiplayer, Dedicated Server) for Linux, Raspberry Pi 5, macOS, and Windows." />
+  <style>
+    :root {
+      --bg: #080b12;
+      --surface: #111726;
+      --surface-2: #172033;
+      --border: #24324d;
+      --text: #e6edf7;
+      --muted: #9aa9c4;
+      --lcars-amber: #ff9f1c;
+      --lcars-gold: #ffc46b;
+      --lcars-blue: #4ea8de;
+      --lcars-violet: #9d79ff;
+      --lcars-teal: #2ec4b6;
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      background:
+        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(78, 168, 222, 0.16), transparent 60%),
+        radial-gradient(ellipse 60% 40% at 90% 10%, rgba(255, 159, 28, 0.10), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--lcars-blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .lcars-bar {
+      height: 5px;
+      background: linear-gradient(90deg, var(--lcars-amber) 0 28%, var(--lcars-violet) 28% 52%, var(--lcars-blue) 52% 82%, var(--lcars-teal) 82% 100%);
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(8, 11, 18, 0.85);
+      backdrop-filter: blur(10px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 64px;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 1.15rem;
+      letter-spacing: 0.04em;
+      color: var(--text);
+    }
+
+    .brand-pill {
+      display: inline-block;
+      width: 12px;
+      height: 24px;
+      border-radius: 6px;
+      background: linear-gradient(180deg, var(--lcars-amber), var(--lcars-blue));
+    }
+
+    .nav-links {
+      display: flex;
+      gap: 22px;
+      font-size: 0.92rem;
+      font-weight: 500;
+    }
+
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+    .hero {
+      padding: 72px 0 56px;
+      text-align: center;
+    }
+
+    .badge-row {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 22px;
+    }
+
+    .pill {
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--lcars-gold);
+    }
+
+    .pill.blue { color: var(--lcars-blue); }
+    .pill.teal { color: var(--lcars-teal); }
+
+    h1 {
+      font-size: clamp(2.3rem, 5vw, 3.8rem);
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      margin-bottom: 18px;
+      background: linear-gradient(95deg, #ffffff 10%, var(--lcars-gold) 55%, var(--lcars-blue) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .subtitle {
+      max-width: 780px;
+      margin: 0 auto 30px;
+      color: var(--muted);
+      font-size: 1.1rem;
+    }
+
+    .cta-row {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-bottom: 28px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 24px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 0.96rem;
+      transition: transform 0.15s ease, filter 0.15s ease;
+    }
+
+    .btn:hover { transform: translateY(-1px); text-decoration: none; filter: brightness(1.08); }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--lcars-amber), #ff7b00);
+      color: #0b0f17;
+    }
+
+    .btn-secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .notice {
+      max-width: 760px;
+      margin: 0 auto;
+      font-size: 0.88rem;
+      color: var(--muted);
+      background: rgba(255, 159, 28, 0.08);
+      border: 1px solid rgba(255, 159, 28, 0.28);
+      border-radius: 10px;
+      padding: 10px 16px;
+    }
+
+    section {
+      padding: 46px 0;
+    }
+
+    h2 {
+      font-size: 1.75rem;
+      font-weight: 800;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    h2::before {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 24px;
+      border-radius: 4px;
+      background: var(--lcars-amber);
+    }
+
+    .section-lead {
+      color: var(--muted);
+      margin-bottom: 26px;
+    }
+
+    .showcase-shot {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      max-width: 960px;
+      margin: 0 auto;
+    }
+
+    .showcase-shot img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .showcase-shot figcaption {
+      padding: 14px 18px;
+      font-size: 0.92rem;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+    }
+
+    .showcase-shot figcaption strong { color: var(--text); }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 18px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+    }
+
+    .card h3 {
+      font-size: 1.05rem;
+      margin-bottom: 8px;
+      color: var(--lcars-gold);
+    }
+
+    .card p {
+      font-size: 0.93rem;
+      color: var(--muted);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.92rem;
+    }
+
+    th, td {
+      padding: 12px 16px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      background: var(--surface-2);
+      color: var(--lcars-gold);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    tr:last-child td { border-bottom: none; }
+    .yes { color: var(--lcars-teal); font-weight: 700; }
+    .no { color: #f87171; }
+    .highlight-row { background: rgba(78, 168, 222, 0.08); }
+
+    pre {
+      background: #0b101b;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88rem;
+      line-height: 1.55;
+      color: #d7e4f8;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+      background: rgba(78, 168, 222, 0.12);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: var(--lcars-blue);
+    }
+
+    pre code {
+      background: none;
+      padding: 0;
+      color: inherit;
+    }
+
+    .stat-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 14px;
+      margin-top: 28px;
+    }
+
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      text-align: center;
+    }
+
+    .stat-val {
+      font-size: 1.55rem;
+      font-weight: 900;
+      color: var(--lcars-teal);
+      line-height: 1.2;
+    }
+
+    .stat-label {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    footer {
+      margin-top: 40px;
+      border-top: 1px solid var(--border);
+      padding: 28px 0 44px;
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    @media (max-width: 640px) {
+      .nav-links { display: none; }
+      .hero { padding: 48px 0 36px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="lcars-bar"></div>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="#">
+        <span class="brand-pill"></span>
+        OPENHAZARD2
+      </a>
+      <nav class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#hd-pipeline">HD &amp; ASTC</a>
+        <a href="#platforms">Platforms</a>
+        <a href="#build">Build</a>
+        <a href="https://github.com/GamingTux/OpenHazard2">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="badge-row">
+        <span class="pill">Pure Vulkan · Zero-FBO Direct-FX</span>
+        <span class="pill blue">Singleplayer · Internet &amp; LAN MP · Dedicated</span>
+        <span class="pill teal">Linux · Pi 5 ARM64 · macOS · Windows</span>
+      </div>
+      <h1>Star Trek: Elite Force II,<br />Rebuilt for 64-Bit Vulkan</h1>
+      <p class="subtitle">
+        <strong>OpenHazard2</strong> brings <em>Star Trek: Elite Force II</em> (2003, Ritual Entertainment) natively to modern
+        64-bit Linux (ARM64 / Raspberry Pi 5 &amp; x86-64), macOS, and Windows with a pure <strong>Zero-FBO Direct-FX</strong> Vulkan renderer,
+        <strong>Hardware-ASTC 4×4 &amp; 6×6</strong> HD textures, tangent-space <strong><code>_nh</code> normal maps</strong>,
+        <strong>OpenAL EFX 3D Reverb</strong>, live community multiplayer, and an instant <strong><code>F8</code></strong> Classic/Enhanced toggle.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/GamingTux/OpenHazard2/actions">6-Platform CI Builds</a>
+        <a class="btn btn-secondary" href="https://github.com/GamingTux/OpenHazard2">View Source on GitHub</a>
+        <a class="btn btn-secondary" href="https://gamingtux.github.io/OpenHazard/">Sister Project: OpenHazard (EF1)</a>
+      </div>
+      <div class="notice">
+        <strong>No retail game assets included:</strong> Requires your own legally owned <em>Elite Force II</em> installation
+        (<code>base/*.pk3</code> &amp; <code>gamex86.dll</code>, e.g. from <a href="https://www.gog.com/en/game/star_trek_elite_force_ii">GOG</a>).
+        The original DLL is used strictly as a proof-of-ownership check and is never executed.
+      </div>
+
+      <div class="stat-strip">
+        <div class="stat">
+          <div class="stat-val">60 FPS</div>
+          <div class="stat-label">1080p · 4× MSAA · 8× AF · Direct-FX on Pi 5</div>
+        </div>
+        <div class="stat">
+          <div class="stat-val">ASTC 4×4 / 6×6</div>
+          <div class="stat-label">Native KTX1 GPU-compressed HD textures</div>
+        </div>
+        <div class="stat">
+          <div class="stat-val">26 EAX</div>
+          <div class="stat-label">OpenAL Soft EFX 3D environmental reverb presets</div>
+        </div>
+        <div class="stat">
+          <div class="stat-val">6 Targets</div>
+          <div class="stat-label">Automated Linux, macOS &amp; Windows CI builds</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="showcase">
+      <h2>Native Widescreen Vulkan Gameplay</h2>
+      <p class="section-lead">Running natively on Vulkan with zero OpenGL/GLES dependency, dynamic <code>dlopen</code> Vulkan loading, Hor+ widescreen HUD/FOV, and full gamepad &amp; mouse/keyboard support.</p>
+      <figure class="showcase-shot">
+        <img src="img/lan-multiplayer.png" alt="OpenHazard2 native Vulkan widescreen gameplay" loading="lazy" />
+        <figcaption><strong>OpenHazard2 Native Vulkan</strong> — Pure <code>renderer_vulkan</code> backend with on-chip 4× MSAA, 8× anisotropic filtering, Mailbox VSync, live community Internet &amp; LAN multiplayer, and instant <code>F8</code> Classic ↔ Direct-FX switching.</figcaption>
+      </figure>
+    </section>
+
+    <section id="features">
+      <h2>Engine, Graphics &amp; Audio Highlights</h2>
+      <p class="section-lead">Built on Provenance EF2 and the OpenMoHAA ÜberTools lineage, tuned specifically for tile-based GPUs (Broadcom VideoCore VII, Apple Silicon) as well as desktop Vulkan hardware.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Zero-FBO Direct-FX &amp; Instant <code>F8</code></h3>
+          <p>Single-pass TBDR lighting with 4× MSAA + Alpha-to-Coverage, 8× AF, Mailbox VSync, Blinn-Phong specular &amp; Fresnel rim sheen, fake-bloom halos, beam glow, volumetric light-shafts with motes, contact shadows, atmospheric haze, and filmic S-curve tonemapping — toggled live via <code>F8</code>.</p>
+        </div>
+        <div class="card">
+          <h3>Real <code>_nh</code> Normal + Micro-AO Maps</h3>
+          <p>Automatic discovery of companion <code>&lt;stem&gt;_nh.ktx</code> / <code>.png</code> tangent-space normal, crevice micro-AO, and height maps at binding 4 — specialized per-draw via SPIR-V constant <code>k_DirectFx == 3</code> so VideoCore VII keeps full 4-thread QPU occupancy (+26% faster).</p>
+        </div>
+        <div class="card">
+          <h3>Hardware-ASTC 4×4 / 6×6 &amp; HD-PNG</h3>
+          <p>Native KTX1 block upload directly to VideoCore VII / Apple Silicon / ARM GPUs without CPU transcoding, lossless HD-PNG fallback for desktop GPUs, embedded <code>bloomRGB</code> metadata, and <code>hd_orig_dims.txt</code> logical UI/HUD/sprite sizing.</p>
+        </div>
+        <div class="card">
+          <h3>Multicore &amp; ARM64 NEON / SSE2 SIMD</h3>
+          <p>Dedicated <code>vkjob</code> worker pool auto-tuned to prevent oversubscription (2 workers on 4-core Pi 5), ARM64 NEON &amp; x86 SSE2 skeletal/vertex hot paths, TBDR clear elision, and 682 precompiled embedded SPIR-V shader modules.</p>
+        </div>
+        <div class="card">
+          <h3>OpenAL EFX 3D Environmental Reverb</h3>
+          <p>OpenAL Soft 3D positional audio with 26 authentic EAX environmental reverb presets for starship corridors, caves, engineering bays, and exterior arenas — dynamically resolved with clean fallback when EFX is unavailable.</p>
+        </div>
+        <div class="card">
+          <h3>Live Community Internet &amp; LAN MP</h3>
+          <p>Preconfigured with live EF2 community master servers (<code>master.hazardmodding.com</code> + fallback <code>ef2master.sfu-server.de</code>) on native EF2 ports (<code>29250</code> / <code>29253</code>), plus zero-config LAN discovery and dedicated server (<code>openhazard2ded</code>).</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="hd-pipeline">
+      <h2>Self-Hosted HD Texture, ASTC &amp; Normal-Map Pipeline</h2>
+      <p class="section-lead">Generate your own non-destructive HD override <code>.pk3</code> packs locally from your retail <code>base/*.pk3</code> assets — no copyrighted textures are ever distributed.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Stage 1 · <code>tools/upscale-ef2.py</code></h3>
+          <p>Resumable ARMv8.2-FP16 NEON upscaler (<code>upscayl-lite-4x</code>) covering all 5,859 EF2 textures: 4× for LCARS/HUD/fonts, 2× supersampled for world/models, seamless toroidal <code>--wrap 16</code>, independent RGB/Alpha scaling, thermal guard, and automatic <code>hd_orig_dims.txt</code>.</p>
+        </div>
+        <div class="card">
+          <h3>Stage 3 · <code>tools/pack-astc-ef2.py</code></h3>
+          <p>4-core ARMv8.2 NEON Hardware-ASTC KTX1 packer: ASTC 4×4 (8 bpp) for crisp UI, LCARS, sprites &amp; alpha cutouts; ASTC 6×6 (3.56 bpp, 9× smaller than RGBA8) for opaque world &amp; model diffuse textures with full mipmaps and embedded <code>bloomRGB</code>.</p>
+        </div>
+        <div class="card">
+          <h3>Stage 4 · <code>tools/gen-normals-ef2.py</code></h3>
+          <p>Material-aware tangent-space <code>_nh.ktx</code> generator (Starfleet metal, Drull ruins masonry, organic wood/crates) with renormalized ASTC 4×4 mipmaps (≤512 px), automatically skipping flat UI, LCARS, sprites, skies, and character faces.</p>
+        </div>
+      </div>
+      <pre style="margin-top: 20px;"><code># Run all 3 resumable stages locally on your own retail EF2 data:
+./tools/run-upscale-ef2.sh
+
+# Generated non-destructive override packs in ~/.local/share/openhazard2/base/:
+#   zzz_openhazard2_hd_all.pk3          (HD PNGs + hd_orig_dims.txt — desktop GPUs)
+#   zzz_openhazard2_hd_all_astc.pk3     (Native KTX1 ASTC 4x4/6x6 — Pi 5 / ARM / Apple Silicon)
+#   zzz_openhazard2_hd_all_normals.pk3  (Native KTX1 ASTC 4x4 _nh tangent-space normal + AO maps)</code></pre>
+    </section>
+
+    <section id="platforms">
+      <h2>Supported Platforms (6-Target Automated CI)</h2>
+      <p class="section-lead">Every push to <code>main</code> is continuously verified across six native desktop &amp; ARM64 targets via GitHub Actions.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Platform</th>
+              <th>Architectures</th>
+              <th>Vulkan Driver / Bundled Runtime</th>
+              <th>Data Directory</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="highlight-row">
+              <td><strong>Linux (Pi 5 &amp; Desktop)</strong></td>
+              <td><code>arm64</code> (Cortex-A76) &amp; <code>x86_64</code></td>
+              <td>Dynamic <code>libvulkan.so.1</code> (Mesa V3DV / RADV / ANV / NVIDIA)</td>
+              <td><code>~/.local/share/openhazard2/base/</code></td>
+            </tr>
+            <tr>
+              <td><strong>macOS</strong></td>
+              <td><code>arm64</code> (Apple Silicon) &amp; <code>x86_64</code></td>
+              <td>Self-contained bundle with SDL2, MoltenVK &amp; OpenAL Soft</td>
+              <td><code>~/Library/Application Support/OpenHazard2/base/</code></td>
+            </tr>
+            <tr>
+              <td><strong>Windows</strong></td>
+              <td><code>x86_64</code> &amp; <code>arm64</code> (MSVC)</td>
+              <td>Native Vulkan ICD + bundled <code>SDL2.dll</code> &amp; <code>OpenAL32.dll</code></td>
+              <td><code>%APPDATA%\OpenHazard2\base\</code> or portable <code>base\</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="build">
+      <h2>Build &amp; Quickstart (Linux / Raspberry Pi 5)</h2>
+      <p class="section-lead">Prerequisites: CMake 3.25+, Ninja, SDL2 dev headers (<code>libsdl2-dev</code>), and OpenAL Soft (<code>libopenal1</code>). Zero link-time Vulkan dependency.</p>
+      <pre><code>git clone https://github.com/GamingTux/OpenHazard2.git
+cd OpenHazard2
+
+# Configure &amp; build (use linux-pi5-vulkan on Raspberry Pi 5 for Cortex-A76 tuning)
+cmake --preset linux-pi5-vulkan   # or: cmake --preset linux-vulkan
+ninja -C build -j"$(nproc)"
+
+# Copy your retail base/*.pk3 &amp; gamex86.dll into ~/.local/share/openhazard2/base/
+# Then launch (4x MSAA, 8x AF, Mailbox VSync, Direct-FX &amp; OpenAL EFX enabled by default):
+./openhazard2.sh
+
+# Useful live console cvars / hotkeys:
+#   F8                   Toggle Direct-FX + _nh normal maps live (Classic vs Enhanced)
+#   r_normalMaps 0/1     Toggle real _nh tangent-space normal maps live
+#   r_hdTextures 0/1     Toggle HD KTX1 ASTC / PNG overrides (requires vid_restart)</code></pre>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>
+        <strong>OpenHazard2</strong> — Engine &amp; Vulkan renderer licensed under
+        <a href="https://github.com/GamingTux/OpenHazard2/blob/main/LICENSING.md">GPL-2.0-or-later</a>;
+        EF2 game layer governed by Ritual Entertainment's 2003 SDK license. Unofficial fan project, not affiliated with Paramount/CBS, Activision, or Ritual.
+      </div>
+      <div>
+        <a href="https://github.com/GamingTux/OpenHazard2">GitHub</a> ·
+        <a href="https://github.com/GamingTux/OpenHazard2/blob/main/CREDITS.md">Credits</a> ·
+        <a href="https://github.com/GamingTux/OpenHazard2/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
