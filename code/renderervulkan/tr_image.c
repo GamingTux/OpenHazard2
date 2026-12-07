@@ -2668,9 +2668,10 @@ static void LoadTGA ( const char *name, byte **pic, int *width, int *height)
 static void SMP_ImageMissProbe( const char* name, int msec );
 
 static void R_LoadImage(const char* name, byte** pic, int* width, int* height, qboolean* hasAlpha, int* vkCompressMode, int* numMipmaps, int* piMipmapsAvailable) {
-	size_t	len;
+	size_t	len, i;
 	char	tempName[MAX_STRING_TOKENS + 1];
-	char altname[MAX_QPATH];
+	char	altname[MAX_QPATH];
+	const char *src = name;
 
 	*hasAlpha = qfalse;
 	*vkCompressMode = 0;
@@ -2679,17 +2680,28 @@ static void R_LoadImage(const char* name, byte** pic, int* width, int* height, q
 	*height = 0;
 	*piMipmapsAvailable = 0;
 
-	len = strlen(name);
+	if (!src) {
+		return;
+	}
+	while (*src == '/' || *src == '\\') {
+		src++;
+	}
+
+	Q_strncpyz(altname, src, sizeof(altname));
+	for (i = 0; altname[i]; i++) {
+		if (altname[i] == '\\') {
+			altname[i] = '/';
+		}
+	}
+
+	len = strlen(altname);
 	if (len < 5) {
 		return;
 	}
 
 	SMP_RLOAD_BEGIN( decode );
 
-	strcpy(altname, name);
-	len = strlen(altname);
-
-	if (!Q_stricmp(name + len - 4, ".tga")) {
+	if (!Q_stricmp(altname + len - 4, ".tga")) {
 		altname[len - 3] = 'd';
 		altname[len - 2] = 'd';
 		altname[len - 1] = 's';
@@ -2699,12 +2711,14 @@ static void R_LoadImage(const char* name, byte** pic, int* width, int* height, q
 		}
 
 		// retail's fallbacks after a failed .dds: FT2/FTX (not reproduced, see
-		strcpy(altname, name);
 		if (!*pic) {
+			altname[len - 3] = 't';
+			altname[len - 2] = 'g';
+			altname[len - 1] = 'a';
 			LoadTGA(altname, pic, width, height);
 		}
-	} else if (!Q_stricmp(name + len - 4, ".gst")) {
-		LoadGHOST(name, pic, width, height);
+	} else if (!Q_stricmp(altname + len - 4, ".gst")) {
+		LoadGHOST(altname, pic, width, height);
 	}
 
 	if (tr.registered && ri.UI_LoadResource)
@@ -2729,6 +2743,10 @@ image_t* R_FindImageFileOld(const char* name, qboolean mipmap, qboolean allowPic
 
 	if (!name) {
 		return NULL;
+	}
+
+	while (*name == '/' || *name == '\\') {
+		name++;
 	}
 
 	hash = generateHashValue(name);
