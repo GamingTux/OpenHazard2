@@ -1383,8 +1383,10 @@ void CThread::Assert( Event *ev )
 
 void CThread::Break( Event *ev )
 {
-#ifdef _WIN32
-	__asm int 3
+#ifdef _MSC_VER
+	__debugbreak();
+#elif defined(_WIN32) && (defined(__i386__) || defined(__x86_64__))
+	__asm__ __volatile__("int $3");
 #else
 		assert( 0 );
 #endif

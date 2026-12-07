@@ -207,8 +207,8 @@ static_assert(offsetof(refEntity_t, entityNumber) == 200, "retail refEntity_t+20
 static_assert(offsetof(refEntity_t, surfaces) == 204, "retail refEntity_t+204");
 static_assert(offsetof(refEntity_t, tag_num) == 236, "retail refEntity_t+236");
 static_assert(offsetof(refEntity_t, skin_num) == 238, "retail refEntity_t+238");
-static_assert(offsetof(refEntity_t, bone_tag[0]) == 240, "retail refEntity_t+240");
-static_assert(offsetof(refEntity_t, bone_tag[4]) == 256, "retail refEntity_t+256");
+static_assert(offsetof(refEntity_t, bone_tag) == 240, "retail refEntity_t+240");
+static_assert(offsetof(refEntity_t, bone_tag) + 4 * sizeof(((refEntity_t *)0)->bone_tag[0]) == 256, "retail refEntity_t+256");
 static_assert(offsetof(refEntity_t, bone_quat) == 260, "retail refEntity_t+260");
 static_assert(sizeof(((refEntity_t *)0)->bone_quat) == 80, "retail refEntity_t+260..+339");
 static_assert(offsetof(refEntity_t, morph_controllers) == 340, "retail refEntity_t+340");

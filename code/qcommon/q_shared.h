@@ -83,7 +83,9 @@ extern "C" {
 #define Q_UNREACHABLE() __builtin_unreachable()
 #elif defined(_MSC_VER)
 #define Q_UNUSED_VAR
-#define Q_NO_RETURN __declspec(noreturn)
+/* MSVC __declspec(noreturn) must precede the return type, whereas Q_NO_RETURN
+   is placed after the parameter list (GCC attribute syntax). */
+#define Q_NO_RETURN
 #define Q_NOINLINE __declspec(noinline)
 #define Q_ALIGNOF(T) __alignof(T)
 #define Q_RETURNS_NONNULL
@@ -1918,10 +1920,10 @@ static_assert(offsetof(entityState_t, parent) == 176, "entityState_t layout drif
 static_assert(offsetof(entityState_t, animationRate) == 232, "entityState_t layout drift");
 static_assert(offsetof(entityState_t, anim) == 236, "entityState_t layout drift");
 static_assert(offsetof(entityState_t, torso_anim) == 248, "entityState_t layout drift");
-static_assert(offsetof(entityState_t, bone_tag[0]) == 260, "entityState_t layout drift");
-static_assert(offsetof(entityState_t, morph_controllers[0].index) == 420, "entityState_t layout drift");
-static_assert(offsetof(entityState_t, morph_controllers[9].index) == 492, "entityState_t layout drift");
-static_assert(offsetof(entityState_t, surfaces[0]) == 500, "entityState_t layout drift");
+static_assert(offsetof(entityState_t, bone_tag) == 260, "entityState_t layout drift");
+static_assert(offsetof(entityState_t, morph_controllers) == 420, "entityState_t layout drift");
+static_assert(offsetof(entityState_t, morph_controllers) + 9 * sizeof(((entityState_t *)0)->morph_controllers[0]) == 492, "entityState_t layout drift");
+static_assert(offsetof(entityState_t, surfaces) == 500, "entityState_t layout drift");
 static_assert(offsetof(entityState_t, clientNum) == 532, "entityState_t layout drift");
 static_assert(offsetof(entityState_t, groundEntityNum) == 536, "entityState_t layout drift");
 static_assert(offsetof(entityState_t, scale) == 544, "entityState_t layout drift");
@@ -1931,8 +1933,8 @@ static_assert(offsetof(entityState_t, affectingViewModes) == 556, "entityState_t
 static_assert(offsetof(entityState_t, archeTypeIndex) == 560, "entityState_t layout drift");
 static_assert(offsetof(entityState_t, missionObjective) == 564, "entityState_t layout drift");
 static_assert(offsetof(entityState_t, infoIcon) == 568, "entityState_t layout drift");
-static_assert(offsetof(entityState_t, effectsAnims[0]) == 572, "entityState_t layout drift");
-static_assert(offsetof(entityState_t, effectsAnims[3]) == 584, "entityState_t layout drift");
+static_assert(offsetof(entityState_t, effectsAnims) == 572, "entityState_t layout drift");
+static_assert(offsetof(entityState_t, effectsAnims) + 3 * sizeof(((entityState_t *)0)->effectsAnims[0]) == 584, "entityState_t layout drift");
 static_assert(offsetof(entityState_t, bindparent) == 588, "entityState_t layout drift");
 
 // groundTrace / stats / ping, which retail does not network.
