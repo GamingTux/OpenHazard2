@@ -110,7 +110,7 @@ typedef struct {
 	int				messageSize;	 
 } clientSnapshot_t;
 
-#define	ALGN_UP(T, x)	(((x) + __alignof__(T) - 1) & ~(__alignof__(T) - 1))
+#define	ALGN_UP(T, x)	(((x) + Q_ALIGNOF(T) - 1) & ~(Q_ALIGNOF(T) - 1))
 
 static_assert(offsetof(clientSnapshot_t, areabits) == 4, "");
 static_assert(offsetof(clientSnapshot_t, ps) >= 4 + MAX_MAP_AREA_BYTES, "");
@@ -247,8 +247,8 @@ static_assert(CLI_ADJACENT(dropNextFrame, dropReason), "");
 static_assert(sizeof(((client_t *)0)->dropReason) == 1024, "");
 static_assert(CLI_ADJACENT(dropReason, pureAuthentic), "");
 static_assert(sizeof(client_t)
-	== ((offsetof(client_t, pureAuthentic) + sizeof(int) + __alignof__(client_t) - 1)
-		& ~(__alignof__(client_t) - 1)), "pureAuthentic must be client_t's last field");
+	== ((offsetof(client_t, pureAuthentic) + sizeof(int) + Q_ALIGNOF(client_t) - 1)
+		& ~(Q_ALIGNOF(client_t) - 1)), "pureAuthentic must be client_t's last field");
 
 
 

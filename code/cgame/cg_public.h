@@ -543,7 +543,7 @@ static_assert(offsetof(clientGameExport_t, CG_UpdateClient) == 11 * sizeof(void 
 #endif
 
 #ifdef CGAME_DLL
-#    ifdef WIN32
+#    ifdef _WIN32
     __declspec(dllexport)
 #    else
     __attribute__((visibility("default")))

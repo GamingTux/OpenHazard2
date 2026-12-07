@@ -41,7 +41,7 @@ void Sys_PlatformInit_New(void);
 
 void Sys_FaultOutSetMirror(void (*fn)(const char *text));
 #if defined(__GNUC__) || defined(__clang__)
-void Sys_FaultOutf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void Sys_FaultOutf(const char *fmt, ...) Q_PRINTF_FUNC(1, 2);
 #else
 void Sys_FaultOutf(const char *fmt, ...);
 #endif

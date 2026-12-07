@@ -257,7 +257,7 @@ void *GetMemory(unsigned long size)
 	*memid = MEM_ID;
 	return (unsigned long int *) ((char *) ptr + sizeof(unsigned long int));
 } 
-static void __attribute__((noinline)) EF2_BotZeroMem(void *ptr, size_t size)
+static void Q_NOINLINE EF2_BotZeroMem(void *ptr, size_t size)
 {
 	Com_Memset(ptr, 0, size);
 }

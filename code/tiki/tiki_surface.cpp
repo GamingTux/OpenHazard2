@@ -26,7 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "qcommon.h"
 #include "../corepp/tiki.h"
 
-extern "C" void TIKI_Error(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern "C" void TIKI_Error(const char *fmt, ...) Q_PRINTF_FUNC(1, 2);
 
 int TIKI_Surface_NameToNum(dtiki_t *pmdl, const char *name)
 {

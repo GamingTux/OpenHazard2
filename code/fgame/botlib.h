@@ -147,7 +147,11 @@ typedef struct bot_entitystate_s
 
 typedef struct botlib_import_s
 {
+#if defined(__GNUC__)
 	void		(QDECL *Print)(int type, char *fmt, ...) __attribute__((format(printf, 2, 3)));
+#else
+	void		(QDECL *Print)(int type, char *fmt, ...);
+#endif
 	void		(*Trace)(bsp_trace_t *trace, vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end, int passent, int contentmask);
 	void		(*EntityTrace)(bsp_trace_t *trace, vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end, int entnum, int contentmask);
 	int			(*PointContents)(vec3_t point);
@@ -155,7 +159,7 @@ typedef struct botlib_import_s
 	char		*(*BSPEntityData)(void);
 	void		(*BSPModelMinsMaxsOrigin)(int modelnum, vec3_t angles, vec3_t mins, vec3_t maxs, vec3_t origin);
 	void		(*BotClientCommand)(int client, const char *command); 
-#if !defined(__clang__)
+#if defined(__GNUC__) && !defined(__clang__)
 	void		*(*GetMemory)(int size) __attribute__((returns_nonnull));		
 #else
 	void		*(*GetMemory)(int size);										

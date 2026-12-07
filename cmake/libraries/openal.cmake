@@ -8,12 +8,17 @@ endif()
 
 set(INTERNAL_OPENAL_DIR ${SOURCE_DIR}/thirdparty/openal-soft-1.24.3)
 
-find_package(OpenAL QUIET)
-
-if(NOT OpenAL_FOUND)
+if(USE_OPENAL_DLOPEN OR APPLE)
     set(OPENAL_DEFINITIONS USE_INTERNAL_OPENAL_HEADERS)
     set(OPENAL_INCLUDE_DIR ${INTERNAL_OPENAL_DIR}/include)
     set(OPENAL_LIBRARY openal)
+else()
+    find_package(OpenAL QUIET)
+    if(NOT OpenAL_FOUND)
+        set(OPENAL_DEFINITIONS USE_INTERNAL_OPENAL_HEADERS)
+        set(OPENAL_INCLUDE_DIR ${INTERNAL_OPENAL_DIR}/include)
+        set(OPENAL_LIBRARY openal)
+    endif()
 endif()
 
 list(APPEND CLIENT_DEFINITIONS ${OPENAL_DEFINITIONS} USE_OPENAL)

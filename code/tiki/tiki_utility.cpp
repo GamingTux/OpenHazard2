@@ -28,7 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "tiki_utility.h"
 #include "../qcommon/alias.h"
 
-extern "C" void TIKI_Error(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern "C" void TIKI_Error(const char *fmt, ...) Q_PRINTF_FUNC(1, 2);
 
 const char *TIKI_Name(dtiki_t *pmdl)
 {

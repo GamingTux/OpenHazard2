@@ -6,22 +6,20 @@ endif()
 
 include(utils/arch)
 
-#enable_language(ASM_MASM)
-
-set(ASM_SOURCES
-    ${SOURCE_DIR}/asm/snapvector.asm
-    ${SOURCE_DIR}/asm/ftola.asm
-)
-
-if(ARCH MATCHES "x86_64")
-    list(APPEND ASM_SOURCES ${SOURCE_DIR}/asm/vm_x86_64.asm)
-    set_source_files_properties(
-        ${ASM_SOURCES}
-        PROPERTIES COMPILE_DEFINITIONS "idx64")
-endif()
+set(ASM_SOURCES)
 
 # Baseline warnings
 add_compile_options("$<$<COMPILE_LANGUAGE:C>:/W4>")
+
+# Release optimization & zero-RTTI C++ parity with GNU/Clang
+add_compile_options(
+    "$<$<CONFIG:Release>:/Ob3>"
+    /fp:contract
+    "$<$<COMPILE_LANGUAGE:CXX>:/GR->"
+)
+
+# Prevent Windows.h min/max macro collisions and trim Win32 header bloat
+add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 
 # C4267: 'var' : conversion from 'size_t' to 'type', possible loss of data
 # There are way too many of these to realistically deal with them

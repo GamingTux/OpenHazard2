@@ -132,7 +132,11 @@ class str : public Class
       static   int      cmpn( const char *s1, const char *s2, int n );
       static   int      cmp( const char *s1, const char *s2 );
 
+#if defined(__GNUC__)
       static   void     snprintf ( char *dst, int size, const char *fmt, ... ) __attribute__((format(printf, 3, 4)));
+#else
+      static   void     snprintf ( char *dst, int size, const char *fmt, ... );
+#endif
 
       static   bool	   isNumeric( const char *str );
                bool	   isNumeric( void ) const;

@@ -22,7 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "q_shared.h"
 
-#ifdef WIN32
+#ifdef _WIN32
 #include <intrin.h>
 #endif
 

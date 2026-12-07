@@ -121,13 +121,8 @@ list(APPEND SERVER_LIBRARIES m)
 if(COMPILER_OUTPUT MATCHES "musl|freebsd|openbsd|netbsd")
     list(APPEND CLIENT_LIBRARIES execinfo)
     list(APPEND SERVER_LIBRARIES execinfo)
-else()
-    if(ANDROID)
-        # uivk-android: bionic has clock_gettime in libc and ships no librt, so
-        # the GLIBC-2.34-compat link below would fail to find -lrt.
-    else()
-        # For when using GLIBC versions older than 2.34
-        list(APPEND CLIENT_LIBRARIES rt)
-        list(APPEND SERVER_LIBRARIES rt)
-    endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    # For when using GLIBC versions older than 2.34
+    list(APPEND CLIENT_LIBRARIES rt)
+    list(APPEND SERVER_LIBRARIES rt)
 endif()

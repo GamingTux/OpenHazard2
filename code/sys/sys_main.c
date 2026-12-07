@@ -522,6 +522,26 @@ void *Sys_LoadDll(const char *name, qboolean useSystemLib)
 			Com_Printf("Skipping trying to load \"%s\" from \"%s\", file name is too long.\n", name, topDir);
 		}
 
+#ifdef __APPLE__
+		if(!dllhandle && useSystemLib && strstr(name, "openal"))
+		{
+			static const char *const kegDirs[] = {
+				"/opt/homebrew/opt/openal-soft/lib",
+				"/usr/local/opt/openal-soft/lib"
+			};
+			size_t k;
+			for(k = 0; k < ARRAY_LEN(kegDirs) && !dllhandle; k++)
+			{
+				len = Com_sprintf(libPath, sizeof(libPath), "%s/%s", kegDirs[k], name);
+				if(len < (int)sizeof(libPath))
+				{
+					Com_Printf("Trying to load \"%s\" from \"%s\"...\n", name, kegDirs[k]);
+					dllhandle = Sys_LoadLibrary(libPath);
+				}
+			}
+		}
+#endif
+
 		if(!dllhandle)
 		{
 			const char *basePath = Cvar_VariableString("fs_basepath");
@@ -746,7 +766,11 @@ int main( int argc, char **argv )
 	   ends early loses exactly the rows that matter -- the probe family
 	   reported five rows out of a boot that ran hundreds of windows.  Line
 	   buffering lands every row, which is the whole point of printing them. */
+#ifdef _WIN32
+	setvbuf( stdout, NULL, _IONBF, 0 );
+#else
 	setvbuf( stdout, NULL, _IOLBF, 0 );
+#endif
 
 #ifdef USE_AUTOUPDATER
 	Sys_LaunchAutoupdater(argc, argv);

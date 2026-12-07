@@ -30,10 +30,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <signal.h>
 #include <unistd.h>
 #include <unwind.h>
+#include <dlfcn.h>
 #include <sys/resource.h>
 #if defined(__linux__)
 #    include <ucontext.h>
-#    include <dlfcn.h>
 #endif
 
 void Sys_PlatformInit_New(void) {

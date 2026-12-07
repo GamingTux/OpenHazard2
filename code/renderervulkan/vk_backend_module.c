@@ -42,7 +42,12 @@ root, for more details.
 
 #include "tr_local.h"
 
-#include <time.h>
+#ifdef _WIN32
+#	define WIN32_LEAN_AND_MEAN
+#	include <windows.h>
+#else
+#	include <time.h>
+#endif
 
 /* Named in the header: the back end reaches it for a shader that carries 3D
    terms the 2D walk does not evaluate. */
@@ -91,6 +96,9 @@ qboolean smp_hasEtc2Core = qfalse;
    (a stage bind is far below that).  CLOCK_MONOTONIC is the real microsecond source; the 2^32 us range wraps in ~71 minutes and every caller reads a difference. */
 int BE_Microseconds( void )
 {
+#ifdef _WIN32
+	return (int)( (unsigned)BE_Microseconds64() );
+#else
 	struct timespec ts;
 
 	if ( clock_gettime( CLOCK_MONOTONIC, &ts ) != 0 ) {
@@ -99,6 +107,7 @@ int BE_Microseconds( void )
 
 	return (int)( (unsigned)( (unsigned long long)ts.tv_sec * 1000000ULL
 							  + (unsigned long long)ts.tv_nsec / 1000ULL ) );
+#endif
 }
 
 /* The same instant without the int truncation: the 32-bit form goes negative
@@ -106,6 +115,18 @@ int BE_Microseconds( void )
    timed" sentinels cannot tell from "not timed". */
 long long BE_Microseconds64( void )
 {
+#ifdef _WIN32
+	static LARGE_INTEGER s_freq;
+	LARGE_INTEGER now;
+
+	if ( s_freq.QuadPart == 0 ) {
+		QueryPerformanceFrequency( &s_freq );
+	}
+	if ( s_freq.QuadPart > 0 && QueryPerformanceCounter( &now ) ) {
+		return (long long)( ( now.QuadPart * 1000000LL ) / s_freq.QuadPart );
+	}
+	return (long long)ri.Milliseconds() * 1000LL;
+#else
 	struct timespec ts;
 
 	if ( clock_gettime( CLOCK_MONOTONIC, &ts ) != 0 ) {
@@ -113,6 +134,7 @@ long long BE_Microseconds64( void )
 	}
 
 	return (long long)ts.tv_sec * 1000000LL + (long long)ts.tv_nsec / 1000LL;
+#endif
 }
 
 

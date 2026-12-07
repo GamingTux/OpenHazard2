@@ -43,7 +43,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "md5.h"
 
-#ifdef WIN32
+#ifdef _WIN32
 #    include <direct.h>
 #else
 #    include <sys/stat.h>

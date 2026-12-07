@@ -177,8 +177,10 @@ void Sys_UnloadCGame(void)
 
 void* Sys_GetCGameAPI(void* parms)
 {
-    void* (*GetCGameAPI) (void*);
+    void* (*GetCGameAPI) (void);
     const char* gamename = "cgame" DLL_SUFFIX DLL_EXT;
+
+    (void)parms;
 
     if (cgame_library)
         Com_Error(ERR_FATAL, "Sys_GetCGameAPI without calling Sys_UnloadCGame");
@@ -191,7 +193,7 @@ void* Sys_GetCGameAPI(void* parms)
     }
 
     Com_Printf("Sys_GetCGameAPI(%s): succeeded ...\n", gamename);
-    GetCGameAPI = (void* (*)(void*))Sys_LoadFunction(cgame_library, "GetCGameAPI");
+    GetCGameAPI = (void* (*)(void))Sys_LoadFunction(cgame_library, "GetCGameAPI");
 
     if (!GetCGameAPI)
     {
@@ -199,7 +201,7 @@ void* Sys_GetCGameAPI(void* parms)
         return NULL;
     }
 
-    return GetCGameAPI(parms);
+    return GetCGameAPI();
 }
 
 void VM_Forced_Unload_Start(void) {

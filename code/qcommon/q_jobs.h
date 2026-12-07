@@ -97,7 +97,7 @@ void JobPool_ParallelRange( int count, int minChunk,
 							void ( *fn )( void *ctx, int begin, int end ), void *ctx );
 
 #if defined( __GNUC__ ) || defined( __clang__ )
-typedef void ( *JobPoolPrint )( const char *fmt, ... ) __attribute__( ( format( printf, 1, 2 ) ) );
+typedef void ( *JobPoolPrint )( const char *fmt, ... ) Q_PRINTF_FUNC( 1, 2 );
 #else
 typedef void ( *JobPoolPrint )( const char *fmt, ... );
 #endif

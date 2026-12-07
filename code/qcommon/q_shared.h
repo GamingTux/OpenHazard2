@@ -29,7 +29,9 @@ extern "C" {
 #endif
 
 #define PRODUCT_NAME					"OpenHazard2"
+#ifndef PRODUCT_DATE
 #define PRODUCT_DATE					__DATE__
+#endif
 
 #define BASEGAME				"base"
 
@@ -66,11 +68,12 @@ extern "C" {
 #ifdef __GNUC__
 #define Q_UNUSED_VAR __attribute__((unused))
 #define Q_NO_RETURN __attribute__((noreturn))
+#define Q_NOINLINE __attribute__((noinline))
+#define Q_ALIGNOF(T) __alignof__(T)
+#define Q_RETURNS_NONNULL __attribute__((returns_nonnull))
 
 #ifdef __MINGW32__
-#define Q_PRINTF_FUNC(fmt, va) \
-	__attribute__((format(gnu_printf, fmt, va))) \
-	__attribute__((format(ms_printf, fmt, va)))
+#define Q_PRINTF_FUNC(fmt, va) __attribute__((format(gnu_printf, fmt, va)))
 #else
 #define Q_PRINTF_FUNC(fmt, va) __attribute__((format(printf, fmt, va)))
 #endif
@@ -78,16 +81,29 @@ extern "C" {
 #define Q_SCANF_FUNC(fmt, va) __attribute__((format(scanf, fmt, va)))
 #define Q_ALIGN(x) __attribute__((aligned(x)))
 #define Q_UNREACHABLE() __builtin_unreachable()
+#elif defined(_MSC_VER)
+#define Q_UNUSED_VAR
+#define Q_NO_RETURN __declspec(noreturn)
+#define Q_NOINLINE __declspec(noinline)
+#define Q_ALIGNOF(T) __alignof(T)
+#define Q_RETURNS_NONNULL
+#define Q_PRINTF_FUNC(fmt, va)
+#define Q_SCANF_FUNC(fmt, va)
+#define Q_ALIGN(x) __declspec(align(x))
+#define Q_UNREACHABLE() __assume(0)
 #else
 #define Q_UNUSED_VAR
 #define Q_NO_RETURN
+#define Q_NOINLINE
+#define Q_ALIGNOF(T) alignof(T)
+#define Q_RETURNS_NONNULL
 #define Q_PRINTF_FUNC(fmt, va)
 #define Q_SCANF_FUNC(fmt, va)
 #define Q_ALIGN(x)
 #define Q_UNREACHABLE()
 #endif
 
-#if (defined _MSC_VER)
+#if defined(_WIN32)
 #define Q_EXPORT __declspec(dllexport)
 #elif (defined __SUNPRO_C)
 #define Q_EXPORT __global
@@ -101,7 +117,7 @@ extern "C" {
 #ifndef Q3_VM
 
 #ifdef _DEBUG_MEM
-#  ifdef WIN32
+#  ifdef _WIN32
 #    define _CRTDBG_MAP_ALLOC
 #    include <stdlib.h>
 #    include <crtdbg.h>
@@ -149,11 +165,7 @@ typedef int		sfxHandle_t;
 typedef int		fileHandle_t;
 typedef int		clipHandle_t;
 
-#ifdef __GNUC__
-#define ALIGN(x) __attribute__((aligned(x)))
-#else
-#define ALIGN(x)
-#endif
+#define ALIGN(x) Q_ALIGN(x)
 
 #define PAD(base, alignment)	(((base)+(alignment)-1) & ~((alignment)-1))
 #define PADLEN(base, alignment)	(PAD((base), (alignment)) - (base))
@@ -181,7 +193,7 @@ typedef int		clipHandle_t;
 #define	YAW					1		
 #define	ROLL				2		
 
-#ifndef WIN32
+#ifndef _WIN32
 #define stricmp strcasecmp
 #define strnicmp strncasecmp
 #endif

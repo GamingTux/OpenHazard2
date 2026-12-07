@@ -109,7 +109,7 @@ const char *TIKI_Tag_NumToName(dtiki_t *pmdl, int iTagNum)
     return pmdl->GetBoneNameFromNum(iTagNum);
 }
 
-extern "C" void TIKI_Error(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern "C" void TIKI_Error(const char *fmt, ...) Q_PRINTF_FUNC(1, 2);
 
 
 // sized to the loader's own invariant instead of to an observation about shipped chains.

@@ -53,7 +53,7 @@ static int FS_Write_Bot(const void *ptr, int size, fileHandle_t f)
     return (int)FS_Write(ptr, size, f);
 }
 
-__attribute__((format(printf, 2, 3)))
+Q_PRINTF_FUNC(2, 3)
 
 void QDECL BotImport_Print(int type, char *fmt, ...)
 {

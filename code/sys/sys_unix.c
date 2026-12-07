@@ -44,6 +44,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <sys/wait.h>
 #include <time.h>
 #include <sys/resource.h>
+#ifndef DEDICATED
+#ifdef USE_INTERNAL_SDL_HEADERS
+#	include "SDL_messagebox.h"
+#else
+#	include <SDL_messagebox.h>
+#endif
+#endif
 
 qboolean stdinIsATTY;
 
@@ -893,6 +900,19 @@ static void Sys_XmessageCommand( dialogType_t type, const char *message, const c
 
 dialogResult_t Sys_Dialog( dialogType_t type, const char *message, const char *title )
 {
+#ifndef DEDICATED
+	if( type == DT_INFO || type == DT_WARNING || type == DT_ERROR )
+	{
+		Uint32 flags = SDL_MESSAGEBOX_INFORMATION;
+		if( type == DT_WARNING )
+			flags = SDL_MESSAGEBOX_WARNING;
+		else if( type == DT_ERROR )
+			flags = SDL_MESSAGEBOX_ERROR;
+
+		if( SDL_ShowSimpleMessageBox( flags, title ? title : "", message ? message : "", NULL ) == 0 )
+			return DR_OK;
+	}
+#endif
 	typedef enum
 	{
 		NONE = 0,
@@ -1015,6 +1035,12 @@ qboolean Sys_DllExtension( const char *name ) {
 	if ( COM_CompareExtension( name, DLL_EXT ) ) {
 		return qtrue;
 	}
+
+#ifdef __APPLE__
+	if ( strstr( name, ".framework/" ) != NULL ) {
+		return qtrue;
+	}
+#endif
 
 
 	p = strstr( name, DLL_EXT "." );

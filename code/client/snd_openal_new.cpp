@@ -133,10 +133,12 @@ static ALuint S_OPENAL_Format(float width, int channels);
 #define alDieIfError() __alDieIfError(__FILE__, __LINE__)
 
 #if defined(_WIN64)
-#    define ALDRIVER_DEFAULT "OpenAL64.dll"
-#    define ALDRIVER_FALLBACK "OpenAL32.dll"
+#    define ALDRIVER_DEFAULT "OpenAL32.dll"
+#    define ALDRIVER_FALLBACK "soft_oal.dll"
+#    define ALDRIVER_FALLBACK2 "OpenAL64.dll"
 #elif defined(_WIN32)
 #    define ALDRIVER_DEFAULT "OpenAL32.dll"
+#    define ALDRIVER_FALLBACK "soft_oal.dll"
 #elif defined(__APPLE__)
 #    define ALDRIVER_DEFAULT "libopenal.1.dylib"
 #    define ALDRIVER_FALLBACK "/System/Library/Frameworks/OpenAL.framework/OpenAL"
@@ -576,6 +578,11 @@ qboolean S_OPENAL_Init()
 #ifdef ALDRIVER_FALLBACK
         if (!loaded && Q_stricmp(s_openaldriver->string, ALDRIVER_FALLBACK) != 0) {
             loaded = QAL_Init(ALDRIVER_FALLBACK);
+        }
+#endif
+#ifdef ALDRIVER_FALLBACK2
+        if (!loaded && Q_stricmp(s_openaldriver->string, ALDRIVER_FALLBACK2) != 0) {
+            loaded = QAL_Init(ALDRIVER_FALLBACK2);
         }
 #endif
         if (!loaded) {

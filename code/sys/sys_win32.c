@@ -71,15 +71,19 @@ static UINT timerResolution = 0;
 #define FPUCWMASK1 (_MCW_RC | _MCW_EM)
 #define FPUCW (_RC_NEAR | _MCW_EM | _PC_53)
 
-#if idx64
-#define FPUCWMASK	(FPUCWMASK1)
-#else
+#if defined(_M_IX86) || defined(__i386__)
 #define FPUCWMASK	(FPUCWMASK1 | _MCW_PC)
+#else
+#define FPUCWMASK	(FPUCWMASK1)
 #endif
 
 void Sys_SetFloatEnv(void)
 {
+#if defined(_M_IX86) || defined(__i386__) || defined(_M_X64) || defined(__x86_64__)
 	_controlfp(FPUCW, FPUCWMASK);
+#else
+	_controlfp(_RC_NEAR, _MCW_RC);
+#endif
 }
 
 static char *Sys_DefaultHomePath( void )
@@ -88,13 +92,13 @@ static char *Sys_DefaultHomePath( void )
 
 	if(!*homePath && com_homepath)
 	{
-		TCHAR szPath[MAX_PATH];
+		char szPath[MAX_PATH];
 
 		if( !SUCCEEDED( SHGetFolderPathA( NULL, CSIDL_APPDATA,
 						NULL, 0, szPath ) ) )
 		{
 			Com_Printf("Unable to detect CSIDL_APPDATA\n");
-			return NULL;
+			return "";
 		}
 		
 		Com_sprintf(homePath, sizeof(homePath), "%s%c", szPath, PATH_SEP);
@@ -252,7 +256,7 @@ qboolean Sys_RandomBytes( byte *string, int len )
 {
 	HCRYPTPROV  prov;
 
-	if( !CryptAcquireContext( &prov, NULL, NULL,
+	if( !CryptAcquireContextA( &prov, NULL, NULL,
 		PROV_RSA_FULL, CRYPT_VERIFYCONTEXT ) )  {
 
 		return qfalse;
@@ -271,7 +275,7 @@ char *Sys_GetCurrentUser( void )
 	static char s_userName[1024];
 	unsigned long size = sizeof( s_userName );
 
-	if( !GetUserName( s_userName, &size ) )
+	if( !GetUserNameA( s_userName, &size ) )
 		strcpy( s_userName, "player" );
 
 	if( !s_userName[0] )
@@ -282,13 +286,16 @@ char *Sys_GetCurrentUser( void )
 	return s_userName;
 }
 
-#define MEM_THRESHOLD 96*1024*1024
+#define MEM_THRESHOLD (96ULL*1024ULL*1024ULL)
 
 qboolean Sys_LowPhysicalMemory( void )
 {
-	MEMORYSTATUS stat;
-	GlobalMemoryStatus (&stat);
-	return (stat.dwTotalPhys <= MEM_THRESHOLD) ? qtrue : qfalse;
+	MEMORYSTATUSEX stat;
+	stat.dwLength = sizeof(stat);
+	if ( !GlobalMemoryStatusEx( &stat ) ) {
+		return qfalse;
+	}
+	return (stat.ullTotalPhys <= MEM_THRESHOLD) ? qtrue : qfalse;
 }
 
 const char *Sys_Basename( char *path )
@@ -296,20 +303,25 @@ const char *Sys_Basename( char *path )
 	static char base[ MAX_OSPATH ] = { 0 };
 	int length;
 
-	length = strlen( path ) - 1;
+	if ( !path || !path[0] ) {
+		base[0] = '\0';
+		return base;
+	}
 
-	while( length > 0 && path[ length ] == '\\' )
+	length = (int)strlen( path ) - 1;
+
+	while( length > 0 && ( path[ length ] == '\\' || path[ length ] == '/' ) )
 		length--;
 
-	while( length > 0 && path[ length - 1 ] != '\\' )
+	while( length > 0 && path[ length - 1 ] != '\\' && path[ length - 1 ] != '/' )
 		length--;
 
 	Q_strncpyz( base, &path[ length ], sizeof( base ) );
 
-	length = strlen( base ) - 1;
+	length = (int)strlen( base ) - 1;
 
-	while( length > 0 && base[ length ] == '\\' )
-    base[ length-- ] = '\0';
+	while( length > 0 && ( base[ length ] == '\\' || base[ length ] == '/' ) )
+		base[ length-- ] = '\0';
 
 	return base;
 }
@@ -319,10 +331,15 @@ const char *Sys_Dirname( char *path )
 	static char dir[ MAX_OSPATH ] = { 0 };
 	int length;
 
-	Q_strncpyz( dir, path, sizeof( dir ) );
-	length = strlen( dir ) - 1;
+	if ( !path || !path[0] ) {
+		dir[0] = '\0';
+		return dir;
+	}
 
-	while( length > 0 && dir[ length ] != '\\' )
+	Q_strncpyz( dir, path, sizeof( dir ) );
+	length = (int)strlen( dir ) - 1;
+
+	while( length > 0 && dir[ length ] != '\\' && dir[ length ] != '/' )
 		length--;
 
 	dir[ length ] = '\0';
@@ -343,7 +360,7 @@ FILE *Sys_FOpen( const char *ospath, const char *mode ) {
 
 qboolean Sys_Mkdir( const char *path )
 {
-	if( !CreateDirectory( path, NULL ) )
+	if( !CreateDirectoryA( path, NULL ) )
 	{
 		if( GetLastError( ) != ERROR_ALREADY_EXISTS )
 			return qfalse;
@@ -413,7 +430,7 @@ void Sys_ListFilteredFiles(
 
         if ((findinfo.attrib & _A_SUBDIR) != 0 && wantsubs) {
             if (strlen(subdirs)) {
-                Com_sprintf(newsubdirs, sizeof(newsubdirs), "%s\\%s\\*", subdirs, findinfo.name);
+                Com_sprintf(newsubdirs, sizeof(newsubdirs), "%s\\%s", subdirs, findinfo.name);
             } else {
                 Com_sprintf(newsubdirs, sizeof(newsubdirs), "%s", findinfo.name);
             }
@@ -481,7 +498,7 @@ char **Sys_ListFiles(const char *directory, const char *extension, const char *f
     int                i;
     char               buffer[64];
 
-    if (directory[0] == NULL) {
+    if (!directory || directory[0] == '\0') {
         *numfiles = 0;
         return NULL;
     }
@@ -514,7 +531,7 @@ char **Sys_ListFiles(const char *directory, const char *extension, const char *f
         return listCopy;
     }
 
-    Com_sprintf(search, 256, "%s\\*", directory);
+    Com_sprintf(search, sizeof(search), "%s\\*", directory);
 
     nfiles     = 0;
     findhandle = _findfirst(search, &findinfo);
@@ -671,7 +688,7 @@ dialogResult_t Sys_Dialog( dialogType_t type, const char *message, const char *t
 		case DT_OK_CANCEL: uType = MB_ICONWARNING|MB_OKCANCEL; break;
 	}
 
-	switch( MessageBox( NULL, message, title, uType ) )
+	switch( MessageBoxA( NULL, message, title, uType ) )
 	{
 		default:
 		case IDOK:      return DR_OK;
@@ -764,10 +781,15 @@ qboolean Sys_DllExtension( const char *name ) {
 
 qboolean Sys_OpenFolderInPlatformFileManager( const char *path )
 {
-	return ShellExecute( NULL, "explore", path, NULL, NULL, SW_SHOWDEFAULT ) > (HINSTANCE)32;
+	return ShellExecuteA( NULL, "explore", path, NULL, NULL, SW_SHOWDEFAULT ) > (HINSTANCE)32;
 }
 
 qboolean Sys_SetMaxFileLimit( void )
 {
 	return qtrue;
+}
+
+char *Sys_DefaultCDPath( void )
+{
+	return "";
 }

@@ -23,7 +23,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "../sys_local.h"
 
-#include <Windows.h>
+#include <stdarg.h>
+#include <windows.h>
 #include <dbghelp.h>
 
 #ifdef _MSC_VER
@@ -49,6 +50,31 @@ void Sys_PrintFaultContext(int signum, void *siginfo, void *context) {
     (void)context;
 }
 
+static void (*s_faultMirror)(const char *text) = NULL;
+
+void Sys_FaultOutSetMirror(void (*fn)(const char *text)) {
+    s_faultMirror = fn;
+}
+
+void Sys_FaultOutf(const char *fmt, ...) {
+    char    buf[1024];
+    va_list ap;
+
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+
+    if (!s_faultMirror) {
+        return;
+    }
+
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    buf[sizeof(buf) - 1] = '\0';
+    s_faultMirror(buf);
+}
+
 void Sys_PrintBackTrace() {
     Sys_PrintBackTraceTo(NULL);
 }
@@ -60,29 +86,42 @@ void Sys_PrintBackTraceTo(void (*out)(const char *text)) {
     unsigned int i;
     unsigned short frames;
     char line[1024];
+    BOOL symReady;
 
     hProcess = GetCurrentProcess();
 
-    SymInitialize(hProcess, NULL, TRUE);
+    symReady = SymInitialize(hProcess, NULL, TRUE);
 
     frames = CaptureStackBackTrace(0, ARRAY_LEN(backtrace), backtrace, NULL);
-    symbol = (SYMBOL_INFO*)malloc(sizeof(SYMBOL_INFO) + 128 * sizeof(char));
+    symbol = (SYMBOL_INFO*)calloc(1, sizeof(SYMBOL_INFO) + 128 * sizeof(char));
+    if (!symbol) {
+        if (symReady) {
+            SymCleanup(hProcess);
+        }
+        return;
+    }
     symbol->MaxNameLen = 127;
     symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
 
     for (i = 0; i < frames; i++)
     {
-        SymFromAddr(hProcess, (DWORD64)(backtrace[i]), 0, symbol);
+        if (symReady && SymFromAddr(hProcess, (DWORD64)(uintptr_t)(backtrace[i]), 0, symbol)) {
+            snprintf(line, sizeof(line), "=> %s[0x%p]\n", symbol->Name, (void*)(uintptr_t)symbol->Address);
+        } else {
+            snprintf(line, sizeof(line), "=> [0x%p]\n", backtrace[i]);
+        }
 
         if (out) {
-            snprintf(line, sizeof(line), "=> %s[0x%p]\n", symbol->Name, (void*)symbol->Address);
             out(line);
         } else {
-            fprintf(stderr, "=> %s[0x%p]\n", symbol->Name, (void*)symbol->Address);
+            fputs(line, stderr);
         }
     }
 
     free(symbol);
+    if (symReady) {
+        SymCleanup(hProcess);
+    }
 }
 
 void Sys_DebugPrint(const char* message) {

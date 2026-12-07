@@ -38,7 +38,13 @@
 #ifndef _CAMERA_PATH_H_
 #define _CAMERA_PATH_H_
 
+#if defined(__GNUC__)
 inline size_t __attribute__((noinline)) EF2_AllocCount(int count)
+#elif defined(_MSC_VER)
+inline size_t __declspec(noinline) EF2_AllocCount(int count)
+#else
+inline size_t EF2_AllocCount(int count)
+#endif
 {
     return ( size_t )count;
 }

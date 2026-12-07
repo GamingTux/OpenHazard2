@@ -21,7 +21,7 @@ root, for more details.
  * edit: the sources of truth are the .vert/.frag files and the reference
  * renderer they were derived from.
  */
-//vk-spirv-fingerprint 92d3a1b4c03e688873a4e29e99efe296f8323a8a760fa87441077dc0178bfe78
+//vk-spirv-fingerprint fd913aaed41ff639a68d2a30a44f1c3eae2f59071fd53e9c62dc9373a13e2536
 #ifndef VK_SHADERS_EMBEDDED_3D_H
 #define VK_SHADERS_EMBEDDED_3D_H
 

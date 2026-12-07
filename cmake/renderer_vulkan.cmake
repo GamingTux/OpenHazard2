@@ -90,7 +90,12 @@ set(RENDERER_VULKAN_BINARY ${RENDERER_VULKAN_BASENAME})
 # sources: the vk_spirv tool beside this cmake --check compares the digest the header
 # records against the sources on disk and fails the build on drift.  No
 # compiler is needed to run it, so it gates every build, desktop and Android.
-find_program(PYTHON3_EXECUTABLE NAMES python3)
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+    set(PYTHON3_EXECUTABLE "${Python3_EXECUTABLE}")
+else()
+    find_program(PYTHON3_EXECUTABLE NAMES python3 python)
+endif()
 set(VK_SPIRV_TOOL ${CMAKE_CURRENT_SOURCE_DIR}/tools/build_vk_spirv.py)
 get_filename_component(VK_SPIRV_TOOL "${VK_SPIRV_TOOL}" ABSOLUTE)
 

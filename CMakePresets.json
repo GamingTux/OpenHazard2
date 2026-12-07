@@ -27,6 +27,23 @@
       }
     },
     {
+      "name": "macos-vulkan",
+      "displayName": "macOS (Apple Silicon / Intel), Vulkan/MoltenVK renderer",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "12.0"
+      }
+    },
+    {
+      "name": "windows-msvc-vulkan",
+      "displayName": "Windows (x64 / ARM64 MSVC), Vulkan renderer",
+      "generator": "Visual Studio 17 2022",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "EF2_DEFAULT_RENDERER": "vulkan"
+      }
+    },
+    {
       "name": "release",
       "displayName": "Desktop Release (Linux/Windows/macOS), Vulkan renderer",
       "inherits": "base"

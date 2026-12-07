@@ -641,8 +641,8 @@ typedef struct shader_s {
   const image_t *beamGlowImg;
 } shader_t;
 
-#define EF2_SHADER_OFF(member) ((int)__builtin_offsetof(shader_t, member))
-#define EF2_STAGE_OFF(member)  ((int)__builtin_offsetof(shaderStage_t, member))
+#define EF2_SHADER_OFF(member) ((int)offsetof(shader_t, member))
+#define EF2_STAGE_OFF(member)  ((int)offsetof(shaderStage_t, member))
 #if defined(__cplusplus)
 #define EF2_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
 #else
@@ -672,6 +672,7 @@ EF2_STATIC_ASSERT(EF2_SHADER_OFF(next) >= EF2_SHADER_OFF(forcedAlphaKey) + 4,
 EF2_STATIC_ASSERT(EF2_SHADER_OFF(flags) > EF2_SHADER_OFF(next),
 	"port-only shader_t::flags stays after retail's tail");
 
+#if defined(__LP64__) || defined(_WIN64)
 EF2_STATIC_ASSERT(EF2_SHADER_OFF(needsLSpherical) == 896, "port shader_t tail base moved");
 EF2_STATIC_ASSERT(EF2_SHADER_OFF(usesGlobalFogIterator) == 900, "port usesGlobalFogIterator moved");
 EF2_STATIC_ASSERT(EF2_SHADER_OFF(fogFlags) == 904, "port fogFlags moved");
@@ -681,6 +682,7 @@ EF2_STATIC_ASSERT(EF2_SHADER_OFF(remappedShader) == 920, "port remappedShader mo
 EF2_STATIC_ASSERT(EF2_SHADER_OFF(forcedAlphaShader) == 928, "port forcedAlphaShader moved");
 EF2_STATIC_ASSERT(EF2_SHADER_OFF(forcedAlphaKey) == 992, "port forcedAlphaKey moved");
 EF2_STATIC_ASSERT(EF2_SHADER_OFF(next) == 1000, "port shader_t::next moved");
+#endif
 
 typedef struct shaderState_s {
   char shaderName[MAX_QPATH];     

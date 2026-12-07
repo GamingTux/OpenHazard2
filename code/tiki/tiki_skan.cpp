@@ -42,7 +42,7 @@ const char *TIKI_Skan_MapVerdictName(int verdict)
     }
 }
 
-extern "C" void TIKI_Error(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern "C" void TIKI_Error(const char *fmt, ...) Q_PRINTF_FUNC(1, 2);
 
 extern "C" const char *TIKI_Anim_NameForNum(dtiki_t *pmdl, int animnum);
 

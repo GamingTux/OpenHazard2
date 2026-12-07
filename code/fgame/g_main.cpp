@@ -49,7 +49,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../corepp/tiki.h"
 
 Container<int> extraEntitiesList;  
-#ifdef WIN32
+#ifdef _WIN32
 #    include <intrin.h>
 #endif
 

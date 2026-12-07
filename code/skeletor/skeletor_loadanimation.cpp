@@ -27,7 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "skeletor.h"
 #include "../tiki/tiki_skan.h"
 
-extern "C" void TIKI_Error(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern "C" void TIKI_Error(const char *fmt, ...) Q_PRINTF_FUNC(1, 2);
 
 qboolean Compress(skelAnimGameFrame_t *current, skelAnimGameFrame_t *last, int channelIndex, int numChannels)
 {

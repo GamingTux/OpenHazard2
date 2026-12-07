@@ -24,7 +24,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
 #include "sys_local.h"
-#include "windows.h"
+#include <signal.h>
+#include <windows.h>
 
 #define QCONSOLE_HISTORY 32
 
@@ -71,7 +72,19 @@ static WORD CON_ColorCharToAttrib( char color ) {
 
 static BOOL WINAPI CON_CtrlHandler( DWORD sig )
 {
-	Sys_SigHandler( sig );
+	switch( sig )
+	{
+		case CTRL_C_EVENT:
+		case CTRL_BREAK_EVENT:
+			Sys_SigHandler( SIGINT );
+			break;
+		case CTRL_CLOSE_EVENT:
+		case CTRL_LOGOFF_EVENT:
+		case CTRL_SHUTDOWN_EVENT:
+		default:
+			Sys_SigHandler( SIGTERM );
+			break;
+	}
 	return TRUE;
 }
 
@@ -175,13 +188,13 @@ static void CON_Show( void )
 
 	if( qconsole_linelen > binfo.srWindow.Right )
 	{
-		WriteConsoleOutput( qconsole_hout, 
+		WriteConsoleOutputA( qconsole_hout, 
 			line + (qconsole_linelen - binfo.srWindow.Right ),
 			writeSize, writePos, &writeArea );
 	}
 	else
 	{
-		WriteConsoleOutput( qconsole_hout, line, writeSize,
+		WriteConsoleOutputA( qconsole_hout, line, writeSize,
 			writePos, &writeArea );
 	}
 
@@ -244,7 +257,7 @@ void CON_Init( void )
 	qconsole_attrib = info.wAttributes;
 	qconsole_backgroundAttrib = qconsole_attrib & (BACKGROUND_BLUE|BACKGROUND_GREEN|BACKGROUND_RED|BACKGROUND_INTENSITY);
 
-	SetConsoleTitle(CLIENT_WINDOW_TITLE " Dedicated Server Console");
+	SetConsoleTitleA(CLIENT_WINDOW_TITLE " Dedicated Server Console");
 
 	for( i = 0; i < QCONSOLE_HISTORY; i++ )
 		qconsole_history[ i ][ 0 ] = '\0';
@@ -268,11 +281,11 @@ char *CON_Input( void )
   
 	if( events >= MAX_EDIT_LINE )
 	{
-		ReadConsoleInput( qconsole_hin, buff, 1, &events );
+		ReadConsoleInputA( qconsole_hin, buff, 1, &events );
 		return NULL;
 	} 
 
-	if( !ReadConsoleInput( qconsole_hin, buff, events, &count ) )
+	if( !ReadConsoleInputA( qconsole_hin, buff, events, &count ) )
 		return NULL;
 
 	FlushConsoleInputBuffer( qconsole_hin );

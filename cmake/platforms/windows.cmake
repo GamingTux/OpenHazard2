@@ -15,9 +15,11 @@ list(APPEND SERVER_PLATFORM_SOURCES ${SOURCE_DIR}/sys/con_win32.c)
 
 
 list(APPEND COMMON_LIBRARIES
-    ws2_32 # Windows Sockets 2
-    winmm  # timeBeginPeriod/timeEndPeriod
-    psapi  # EnumProcesses
+    ws2_32   # Windows Sockets 2
+    winmm    # timeBeginPeriod/timeEndPeriod
+    psapi    # EnumProcesses
+    shell32  # SHGetFolderPathA / ShellExecuteA
+    advapi32 # CryptAcquireContextA / RegOpenKeyExA / GetUserNameA
 )
 
 if(MINGW)

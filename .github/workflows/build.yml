@@ -1,0 +1,236 @@
+name: Build Portable Packages
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config libsdl2-dev python3
+
+      - name: Configure & Build OpenHazard2
+        run: |
+          cmake --preset linux-vulkan
+          cmake --build build -j"$(nproc)"
+
+      - name: Verify embedded SPIR-V & symbols
+        run: |
+          python3 tools/build_vk_spirv.py --check
+          ldd -r build/Release/renderer_vulkan.so | (! grep -E "undefined|not found")
+
+      - name: Package portable archive (.tar.gz)
+        run: |
+          VER="${GITHUB_REF_NAME:-dev}"
+          VER="${VER#v}"
+          PKG="OpenHazard2-${VER}-linux-${{ matrix.arch }}"
+          STAGE="build/pkg/${PKG}"
+          mkdir -p "${STAGE}"
+          cp build/Release/openhazard2 build/Release/openhazard2ded \
+             build/Release/renderer_vulkan.so build/Release/game.so build/Release/cgame.so \
+             "${STAGE}/"
+          cp openhazard2.sh README.md LICENSING.md "${STAGE}/"
+          chmod +x "${STAGE}/openhazard2" "${STAGE}/openhazard2ded" "${STAGE}/openhazard2.sh"
+          tar -czf "build/${PKG}.tar.gz" -C build/pkg "${PKG}"
+          ls -lh "build/${PKG}.tar.gz"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenHazard2-linux-${{ matrix.arch }}
+          path: build/OpenHazard2-*.tar.gz
+
+  build-macos:
+    name: macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: brew install cmake ninja sdl2 molten-vk vulkan-loader openal-soft
+
+      - name: Configure & Build OpenHazard2
+        run: |
+          cmake --preset macos-vulkan
+          cmake --build build -j"$(sysctl -n hw.ncpu)"
+
+      - name: Bundle SDL2, MoltenVK & OpenAL-Soft dylibs + Package (.tar.gz)
+        run: |
+          BREW_PREFIX="$(brew --prefix)"
+          OAL_PREFIX="$(brew --prefix openal-soft)"
+          VER="${GITHUB_REF_NAME:-dev}"
+          VER="${VER#v}"
+          PKG="OpenHazard2-${VER}-macos-${{ matrix.arch }}"
+          STAGE="build/pkg/${PKG}"
+          mkdir -p "${STAGE}"
+          cp build/Release/openhazard2 build/Release/openhazard2ded \
+             build/Release/renderer_vulkan.dylib build/Release/game.dylib build/Release/cgame.dylib \
+             "${STAGE}/"
+          cp README.md LICENSING.md "${STAGE}/"
+          cp -L "${BREW_PREFIX}/lib/libSDL2-2.0.0.dylib" "${STAGE}/"
+          cp -L "${BREW_PREFIX}/lib/libvulkan.1.dylib" "${STAGE}/" || true
+          cp -L "${BREW_PREFIX}/lib/libMoltenVK.dylib" "${STAGE}/" || true
+          cp -L "${OAL_PREFIX}/lib/libopenal.1.dylib" "${STAGE}/"
+          for bin in "${STAGE}/openhazard2" "${STAGE}/renderer_vulkan.dylib"; do
+            SDL_DEP="$(otool -L "${bin}" | awk '/libSDL2/{print $1; exit}')"
+            if [[ -n "${SDL_DEP}" ]]; then
+              install_name_tool -change "${SDL_DEP}" "@loader_path/libSDL2-2.0.0.dylib" "${bin}"
+            fi
+          done
+          tar -czf "build/${PKG}.tar.gz" -C build/pkg "${PKG}"
+          ls -lh "build/${PKG}.tar.gz"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenHazard2-macos-${{ matrix.arch }}
+          path: build/OpenHazard2-*.tar.gz
+
+  build-windows:
+    name: Windows (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-2022
+            vs_arch: x64
+          - arch: arm64
+            runner: windows-2022
+            vs_arch: ARM64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Cache Windows deps (SDL2 & OpenAL-Soft ${{ matrix.vs_arch }})
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: C:\oh2-deps
+          key: oh2-win-deps-sdl2.32.8-oal1.24.3-${{ matrix.vs_arch }}-v1
+
+      - name: Obtain SDL2 & OpenAL-Soft (${{ matrix.vs_arch }})
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "C:\oh2-deps\sdl2","C:\oh2-deps\oal" | Out-Null
+          $sdlVer = "2.32.8"
+          $oalVer = "1.24.3"
+          if ("${{ matrix.vs_arch }}" -eq "x64") {
+            Invoke-WebRequest -Uri "https://github.com/libsdl-org/SDL/releases/download/release-$sdlVer/SDL2-devel-$sdlVer-VC.zip" -OutFile "$env:RUNNER_TEMP\sdl2.zip"
+            Expand-Archive -Path "$env:RUNNER_TEMP\sdl2.zip" -DestinationPath "C:\oh2-deps\sdl2" -Force
+            Invoke-WebRequest -Uri "https://github.com/kcat/openal-soft/releases/download/$oalVer/openal-soft-$oalVer-bin.zip" -OutFile "$env:RUNNER_TEMP\oal.zip"
+            Expand-Archive -Path "$env:RUNNER_TEMP\oal.zip" -DestinationPath "$env:RUNNER_TEMP\oal" -Force
+            Copy-Item "$env:RUNNER_TEMP\oal\openal-soft-$oalVer-bin\bin\Win64\soft_oal.dll" "C:\oh2-deps\oal\OpenAL32.dll" -Force
+          } else {
+            Invoke-WebRequest -Uri "https://github.com/libsdl-org/SDL/releases/download/release-$sdlVer/SDL2-$sdlVer.zip" -OutFile "$env:RUNNER_TEMP\sdl2-src.zip"
+            Expand-Archive -Path "$env:RUNNER_TEMP\sdl2-src.zip" -DestinationPath "$env:RUNNER_TEMP\sdl2-src" -Force
+            cmake -S "$env:RUNNER_TEMP\sdl2-src\SDL2-$sdlVer" -B "$env:RUNNER_TEMP\sdl2-build" `
+              -G "Visual Studio 17 2022" -A ARM64 `
+              -DSDL_TEST=OFF -DSDL_STATIC=OFF -DSDL_SHARED=ON -DSDL_LIBC=ON `
+              -DCMAKE_C_FLAGS="/forceInterlockedFunctions-" `
+              -DCMAKE_INSTALL_PREFIX="C:\oh2-deps\sdl2"
+            cmake --build "$env:RUNNER_TEMP\sdl2-build" --config Release --target INSTALL --parallel
+
+            Invoke-WebRequest -Uri "https://github.com/kcat/openal-soft/archive/refs/tags/$oalVer.zip" -OutFile "$env:RUNNER_TEMP\oal-src.zip"
+            Expand-Archive -Path "$env:RUNNER_TEMP\oal-src.zip" -DestinationPath "$env:RUNNER_TEMP\oal-src" -Force
+            cmake -S "$env:RUNNER_TEMP\oal-src\openal-soft-$oalVer" -B "$env:RUNNER_TEMP\oal-build" `
+              -G "Visual Studio 17 2022" -A ARM64 `
+              -DALSOFT_UTILS=OFF -DALSOFT_EXAMPLES=OFF -DALSOFT_TESTS=OFF -DALSOFT_INSTALL=OFF
+            cmake --build "$env:RUNNER_TEMP\oal-build" --config Release --parallel
+            Copy-Item "$env:RUNNER_TEMP\oal-build\Release\OpenAL32.dll" "C:\oh2-deps\oal\OpenAL32.dll" -Force
+          }
+
+      - name: Configure & Build OpenHazard2 (MSVC ${{ matrix.vs_arch }})
+        shell: pwsh
+        run: |
+          if ("${{ matrix.vs_arch }}" -eq "x64") {
+            $sdlCmake = "C:\oh2-deps\sdl2\SDL2-2.32.8\cmake"
+          } else {
+            $sdlCmake = "C:\oh2-deps\sdl2\cmake"
+          }
+          cmake -S . -B build -G "Visual Studio 17 2022" -A ${{ matrix.vs_arch }} `
+            -DSDL2_DIR="$sdlCmake" `
+            -DEF2_DEFAULT_RENDERER=vulkan
+          cmake --build build --config Release --parallel
+
+      - name: Stage SDL2.dll & OpenAL32.dll + Package portable archive (.zip)
+        shell: pwsh
+        run: |
+          $ver = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME.TrimStart('v') } else { "dev" }
+          $pkg = "OpenHazard2-$ver-windows-${{ matrix.arch }}"
+          $stage = "build\pkg\$pkg"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "build\Release\openhazard2.exe","build\Release\openhazard2ded.exe",`
+                    "build\Release\renderer_vulkan.dll","build\Release\game.dll","build\Release\cgame.dll",`
+                    "README.md","LICENSING.md" $stage -Force
+          if ("${{ matrix.vs_arch }}" -eq "x64") {
+            Copy-Item "C:\oh2-deps\sdl2\SDL2-2.32.8\lib\x64\SDL2.dll" "$stage\SDL2.dll" -Force
+          } else {
+            Copy-Item "C:\oh2-deps\sdl2\bin\SDL2.dll" "$stage\SDL2.dll" -Force
+          }
+          Copy-Item "C:\oh2-deps\oal\OpenAL32.dll" "$stage\OpenAL32.dll" -Force
+          Compress-Archive -Path $stage -DestinationPath "build\$pkg.zip" -CompressionLevel Optimal
+          Get-ChildItem "build\OpenHazard2-*.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenHazard2-windows-${{ matrix.arch }}
+          path: build/OpenHazard2-*.zip
+
+  release:
+    name: Publish GitHub Release
+    needs: [ build-linux, build-macos, build-windows ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create Release with all 6 portable archives
+        uses: softprops/action-gh-release@v2
+        with:
+          name: OpenHazard2 ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/OpenHazard2-*.tar.gz
+            dist/OpenHazard2-*.zip

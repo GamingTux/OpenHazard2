@@ -40,9 +40,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #ifndef Q_PRINTF_FUNC
 #    ifdef __GNUC__
 #        ifdef __MINGW32__
-#            define Q_PRINTF_FUNC(fmt, va) \
-	__attribute__((format(gnu_printf, fmt, va))) \
-	__attribute__((format(ms_printf, fmt, va)))
+#            define Q_PRINTF_FUNC(fmt, va) __attribute__((format(gnu_printf, fmt, va)))
 #        else
 #            define Q_PRINTF_FUNC(fmt, va) __attribute__((format(printf, fmt, va)))
 #        endif

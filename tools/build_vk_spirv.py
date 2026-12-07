@@ -31,6 +31,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 GLSL = os.path.join(ROOT, "code/renderervulkan/shaders")
@@ -197,10 +198,11 @@ def fingerprint():
             inputs.append(os.path.join(dirpath, fn))
     inputs.append(os.path.abspath(__file__))
     digest = hashlib.sha256()
-    for path in sorted(set(inputs)):
-        digest.update(os.path.relpath(path, ROOT).encode())
+    for path in sorted(set(inputs), key=lambda p: os.path.relpath(p, ROOT).replace("\\", "/")):
+        rel = os.path.relpath(path, ROOT).replace("\\", "/")
+        digest.update(rel.encode())
         digest.update(b"\0")
-        digest.update(open(path, "rb").read())
+        digest.update(open(path, "rb").read().replace(b"\r\n", b"\n"))
         digest.update(b"\0")
     return digest.hexdigest()
 
@@ -290,7 +292,10 @@ def _get_shaderc():
     global _SHADERC
     if _SHADERC is not None:
         return _SHADERC
-    for soname in ("libshaderc.so.1", "libshaderc_shared.so.1", "libshaderc.so"):
+    for soname in (
+        "libshaderc.so.1", "libshaderc_shared.so.1", "libshaderc.so",
+        "libshaderc_shared.dylib", "shaderc_shared.dll",
+    ):
         try:
             lib = ctypes.CDLL(soname)
             break
@@ -369,6 +374,19 @@ def glslang(source_path, out_path, defines, stage, opt_level=2):
             sys.stderr.write(r.stdout + r.stderr)
             raise SystemExit("build_vk_spirv: %s (defines 0x%x) failed" % (source_path, defines))
         return open(out_path, "rb").read()
+    if shutil.which("glslc"):
+        cmd = ["glslc", "--target-env=vulkan1.0", "-fshader-stage=%s" % stage, "-o", out_path]
+        if opt_level > 0:
+            cmd.append("-O")
+        for bit, name in VKP_NAMES:
+            if defines & bit:
+                cmd += ["-D%s=1" % name]
+        cmd.append(source_path)
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.stderr.write(r.stdout + r.stderr)
+            raise SystemExit("build_vk_spirv: %s (defines 0x%x) failed" % (source_path, defines))
+        return open(out_path, "rb").read()
     return _shaderc_compile(source_path, out_path, defines, stage, opt_level=opt_level)
 
 
@@ -397,12 +415,12 @@ root, for more details.
 FIXED_OUT = os.path.join(ROOT, "code/renderervulkan/vk_shaders_embedded.h")
 
 
-def write_fixed():
+def write_fixed(workdir):
     """the four fixed programs, in the header the 2D and first-light paths load"""
     blocks = []
     for src in FIXED:
         stage = "vert" if src.endswith(".vert") else "frag"
-        code = glslang(os.path.join(GLSL, src), "/tmp/vk_glsl/%s" % src.replace(".", "_"), 0, stage)
+        code = glslang(os.path.join(GLSL, src), os.path.join(workdir, src.replace(".", "_")), 0, stage)
         stem = src[len("vk_"):].replace(".", "_")
         guard = "VK_SHADER_%s_H" % stem.upper()
         words = struct.unpack("<%dI" % (len(code) // 4), code)
@@ -476,8 +494,12 @@ def main():
 
     modules = []
     ref_offsets = None
-    workdir = "/tmp/vk_glsl"
-    os.makedirs(workdir, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="vk_glsl_") as workdir:
+        _build_all(masks, modules, workdir)
+
+
+def _build_all(masks, modules, workdir):
+    ref_offsets = None
 
     measured = census_pairs()
     if measured:
@@ -562,7 +584,7 @@ def main():
         fh.write("#endif\n")
 
     print("wrote %s (%d modules)" % (os.path.basename(OUT), len(modules)))
-    write_fixed()
+    write_fixed(workdir)
 
 
 if __name__ == "__main__":

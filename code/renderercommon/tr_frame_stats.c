@@ -26,7 +26,12 @@ root, for more details.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#ifdef _WIN32
+#	define WIN32_LEAN_AND_MEAN
+#	include <windows.h>
+#else
+#	include <time.h>
+#endif
 
 #define FRAME_STATS_RING		8192
 #define FRAME_STATS_WORST		8
@@ -61,11 +66,23 @@ static qboolean			s_logOpen;
 
 static long long FrameStats_Now( void )
 {
+#ifdef _WIN32
+	static LARGE_INTEGER s_freq;
+	LARGE_INTEGER now;
+
+	if ( s_freq.QuadPart == 0 ) {
+		QueryPerformanceFrequency( &s_freq );
+	}
+	if ( s_freq.QuadPart > 0 && QueryPerformanceCounter( &now ) ) {
+		return (long long)( ( now.QuadPart * 1000000LL ) / s_freq.QuadPart );
+	}
+#else
 	struct timespec ts;
 
 	if ( clock_gettime( CLOCK_MONOTONIC, &ts ) == 0 ) {
 		return (long long)ts.tv_sec * 1000000LL + (long long)ts.tv_nsec / 1000LL;
 	}
+#endif
 
 	return (long long)ri.Milliseconds() * 1000LL;
 }
