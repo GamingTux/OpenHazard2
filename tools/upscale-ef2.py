@@ -39,10 +39,10 @@ NO_WRAP_PREFIXES = (
 
 PROFILE_FLAGS = {
     "tiling_opaque": ["--fp16", "--wrap", "16", "--clarity", "0.14"],
-    "tiling_alpha":  ["--fp16", "--wrap", "16", "--alpha-bleed"],
+    "tiling_alpha":  ["--fp16", "--wrap", "16"],
     "object_opaque": ["--fp16", "--clarity", "0.10"],
-    "object_alpha":  ["--fp16", "--alpha-bleed"],
-    "ui_crisp":      ["--fp16", "--alpha-bleed"],
+    "object_alpha":  ["--fp16"],
+    "ui_crisp":      ["--fp16"],
 }
 
 
@@ -259,9 +259,10 @@ def main():
 
                 if has_a:
                     alpha_orig[it["key"]] = Image.fromarray(arr[:, :, 3], mode="L")
-                    in_im = im
-                else:
-                    in_im = im.convert("RGB")
+                # Always pass pure RGB to ncnn-cpu-upscale and upscale Alpha independently
+                # (EF2 DXT3 uses alpha for gloss masks & dummy-0 on opaque/additive starfields/glows,
+                # so RGB must never be premultiplied or alpha-bled across alpha==0 pixels).
+                in_im = Image.fromarray(arr[:, :, :3], mode="RGB")
 
                 in_im.save(chunk_in / f"{it['key']}.png", format="PNG", compress_level=1)
 
@@ -302,9 +303,9 @@ def main():
                     sys.exit(1)
                 tw, th = it["w"] * it["scale"], it["h"] * it["scale"]
                 with Image.open(src_png) as out_im:
-                    final_im = resize_independent(out_im, tw, th, it["has_alpha"])
-                    # Ensure crisp original alpha on 2x/4x if ncnn didn't carry alpha
-                    if it["has_alpha"] and out_im.mode not in ("RGBA", "LA"):
+                    rgb_im = out_im.convert("RGB")
+                    final_im = rgb_im.resize((tw, th), Image.LANCZOS) if rgb_im.size != (tw, th) else rgb_im
+                    if it["has_alpha"]:
                         a_up = alpha_orig[it["key"]].resize((tw, th), Image.LANCZOS)
                         final_im = final_im.convert("RGBA")
                         final_im.putalpha(a_up)
