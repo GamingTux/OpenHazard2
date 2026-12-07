@@ -186,6 +186,11 @@ typedef struct {
 	VkImage depthImage;
 	VkDeviceMemory depthMemory;
 	VkImageView depthView;
+	/* Zero-FBO TBDR hardware MSAA (transient on-chip color + depth resolved to swapchain) */
+	VkSampleCountFlagBits msaaSamples;
+	VkImage msaaColorImage;
+	VkDeviceMemory msaaColorMemory;
+	VkImageView msaaColorView;
 	/* The stencil readback's staging set, armed at target init: the image's
 	   usage and the pass's stencil store op are both creation-time. */
 	VkFramebuffer *framebuffers;
@@ -285,7 +290,7 @@ qboolean VK_Target_Init( void );
 void VK_Target_Shutdown( void );
 qboolean VK_Target_Recreate( void );
 VkRenderPass VK_Target_MakePass( VkFormat colourFormat, VkImageLayout finalLayout, qboolean withDepth,
-								 VkAttachmentLoadOp colourLoad );
+								 VkAttachmentLoadOp colourLoad, VkSampleCountFlagBits samples );
 
 /* The stencil plane's readback, one throttled row per armed frame: the copy is
    recorded after the pass closes and counted once the frame's fence signals. */

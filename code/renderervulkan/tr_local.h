@@ -632,6 +632,13 @@ typedef struct shader_s {
   long expireTime;                                  
 
   int shaderStates[MAX_STATES_PER_SHADER];          
+
+  /* OpenHazard2 zero-FBO Direct-FX metadata (port-only tail, after retail asserts) */
+  float        surfaceLight;
+  vec3_t       surfaceColor;
+  qboolean     hasSurfaceColor;
+  int          beamGlowMode;   /* 0=normal, 1=emissive beam, 2=excluded (smoke/cable/decal) */
+  const image_t *beamGlowImg;
 } shader_t;
 
 #define EF2_SHADER_OFF(member) ((int)__builtin_offsetof(shader_t, member))
@@ -1126,7 +1133,21 @@ typedef struct {
 	const byte	*vis;			
 
 	byte		*novis;
+
+	/* OpenHazard2 zero-FBO Direct-FX static map lamp fixtures (extracted once at map load) */
+	struct worldBloomHalo_s *bloomHalos;
+	int                      numBloomHalos;
 } world_t;
+
+typedef struct worldBloomHalo_s {
+	vec3_t	origin;
+	vec3_t	normal;
+	vec3_t	color;
+	float	radius;
+	float	intensity;
+	float	shaftLength;
+	int		cluster;
+} worldBloomHalo_t;
 
 
 typedef enum {
@@ -1302,6 +1323,11 @@ typedef struct {
 	image_t					*flareImage;
 	image_t					*whiteImage;			
 	image_t					*identityLightImage;	
+	image_t					*bloomHaloImage;
+	image_t					*beamGlowImage;
+	image_t					*vignetteImage;
+	image_t					*lightShaftImage;
+	image_t					*contactShadowImage;
 
 	shader_t				*defaultShader;
 	shader_t				*shadowShader;
@@ -1309,6 +1335,13 @@ typedef struct {
 
 	shader_t				*flareShader;
 	shader_t				*sunShader;
+	shader_t				*bloomHaloShader;
+	shader_t				*beamGlowShader;
+	shader_t				*vignetteShader;
+	shader_t				*edgeGlowShader;
+	shader_t				*lightShaftShader;
+	shader_t				*contactShadowShader;
+	shader_t				*atmosphereShader;
 
 	int						numLightmaps;
 	int						numBaseLightmaps;
@@ -1417,6 +1450,27 @@ extern cvar_t	*r_texturebits;
 
 extern cvar_t	*r_measureOverdraw;		
 extern cvar_t	*r_depthFuncAlways;		/* diagnostic: the depth comparator is VK_ALWAYS */
+
+/* OpenHazard2 Zero-FBO Direct-FX & TBDR MSAA cvars */
+extern cvar_t	*r_directFx;
+extern cvar_t	*r_fakeBloom;
+extern cvar_t	*r_fakeBloomIntensity;
+extern cvar_t	*r_dlightFlares;
+extern cvar_t	*r_dlightGlow;
+extern cvar_t	*r_beamGlow;
+extern cvar_t	*r_lightShafts;
+extern cvar_t	*r_lightShaftsIntensity;
+extern cvar_t	*r_lightMotes;
+extern cvar_t	*r_contactShadows;
+extern cvar_t	*r_atmosphere;
+extern cvar_t	*r_atmosphereIntensity;
+extern cvar_t	*r_vignette;
+extern cvar_t	*r_ext_multisample;
+extern cvar_t	*r_ext_alpha_to_coverage;
+
+int			R_WorldPointCluster( const vec3_t p );
+void		RB_DirectFx_RenderWorld3D( void );
+void		RB_DirectFx_RenderOverlay( void );
 void		VK_DepthState( qboolean test, qboolean write );
 void		VK_DepthStateReset( void );
 void		VK_DepthFuncApply( int func );

@@ -570,7 +570,8 @@ static qboolean VK_Draw_Build( const vkPipelineKey_t *key, VkPipeline *out )
 
 	memset( &multisample, 0, sizeof( multisample ) );
 	multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-	multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+	multisample.rasterizationSamples = ( vk.msaaSamples > VK_SAMPLE_COUNT_1_BIT )
+									   ? vk.msaaSamples : VK_SAMPLE_COUNT_1_BIT;
 
 	memset( &depthStencil, 0, sizeof( depthStencil ) );
 	depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;

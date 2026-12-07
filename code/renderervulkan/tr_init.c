@@ -94,6 +94,23 @@ cvar_t	*r_terrain_global;
 cvar_t	*r_terrain_global_min;
 cvar_t	*r_znear;
 
+/* OpenHazard2 Zero-FBO Direct-FX & TBDR MSAA cvars */
+cvar_t	*r_directFx;
+cvar_t	*r_fakeBloom;
+cvar_t	*r_fakeBloomIntensity;
+cvar_t	*r_dlightFlares;
+cvar_t	*r_dlightGlow;
+cvar_t	*r_beamGlow;
+cvar_t	*r_lightShafts;
+cvar_t	*r_lightShaftsIntensity;
+cvar_t	*r_lightMotes;
+cvar_t	*r_contactShadows;
+cvar_t	*r_atmosphere;
+cvar_t	*r_atmosphereIntensity;
+cvar_t	*r_vignette;
+cvar_t	*r_ext_multisample;
+cvar_t	*r_ext_alpha_to_coverage;
+
 #include "vk_firstlight.h"
 
 #include <stdio.h>
@@ -263,6 +280,23 @@ void R_RegisterCvars( void )
 	ri.Cvar_Set("r_jobs", "-1");
 	r_jobs->flags |= CVAR_ROM;
 	r_light_ambientEmphasize = ri.Cvar_Get("r_light_ambientEmphasize", "1.6", 0);
+
+	/* OpenHazard2 Zero-FBO Direct-FX suite (toggled live via F8 / r_directFx) */
+	r_directFx             = ri.Cvar_Get( "r_directFx", "1", CVAR_ARCHIVE );
+	r_fakeBloom            = ri.Cvar_Get( "r_fakeBloom", "1", CVAR_ARCHIVE );
+	r_fakeBloomIntensity   = ri.Cvar_Get( "r_fakeBloomIntensity", "0.60", CVAR_ARCHIVE );
+	r_dlightFlares         = ri.Cvar_Get( "r_dlightFlares", "1", CVAR_ARCHIVE );
+	r_dlightGlow           = ri.Cvar_Get( "r_dlightGlow", "1", CVAR_ARCHIVE );
+	r_beamGlow             = ri.Cvar_Get( "r_beamGlow", "1", CVAR_ARCHIVE );
+	r_lightShafts          = ri.Cvar_Get( "r_lightShafts", "1", CVAR_ARCHIVE );
+	r_lightShaftsIntensity = ri.Cvar_Get( "r_lightShaftsIntensity", "0.50", CVAR_ARCHIVE );
+	r_lightMotes           = ri.Cvar_Get( "r_lightMotes", "1", CVAR_ARCHIVE );
+	r_contactShadows       = ri.Cvar_Get( "r_contactShadows", "1", CVAR_ARCHIVE );
+	r_atmosphere           = ri.Cvar_Get( "r_atmosphere", "1", CVAR_ARCHIVE );
+	r_atmosphereIntensity  = ri.Cvar_Get( "r_atmosphereIntensity", "0.50", CVAR_ARCHIVE );
+	r_vignette             = ri.Cvar_Get( "r_vignette", "0.12", CVAR_ARCHIVE );
+	r_ext_multisample      = ri.Cvar_Get( "r_ext_multisample", "4", CVAR_ARCHIVE | CVAR_LATCH );
+	r_ext_alpha_to_coverage = ri.Cvar_Get( "r_ext_alpha_to_coverage", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_light_ambientFudge = ri.Cvar_Get("r_light_ambientFudge", "0.7", 0);
 	r_light_emphasize = ri.Cvar_Get("r_light_emphasize", "0", 0);
 	r_light_emphasizePercent = ri.Cvar_Get("r_light_emphasizePercent", "0", 0);

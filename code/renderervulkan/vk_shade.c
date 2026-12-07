@@ -3334,7 +3334,8 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 
 	memset( &multisample, 0, sizeof( multisample ) );
 	multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-	multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+	multisample.rasterizationSamples = ( vk.msaaSamples > VK_SAMPLE_COUNT_1_BIT )
+									   ? vk.msaaSamples : VK_SAMPLE_COUNT_1_BIT;
 
 	memset( &depth, 0, sizeof( depth ) );
 	depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
@@ -3375,6 +3376,12 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 	dynamic.pDynamicStates = dynamicStates;
 
 	VK_Shade_UnpackSpec( specKey, &specData );
+	if ( vk.msaaSamples > VK_SAMPLE_COUNT_1_BIT &&
+		r_ext_alpha_to_coverage && r_ext_alpha_to_coverage->integer &&
+		family == VK_SHADER_FAM_STAGE &&
+		!attachment.blendEnable && specData.alphaTest == 4 ) {
+		multisample.alphaToCoverageEnable = VK_TRUE;
+	}
 	memset( &vertSpecInfo, 0, sizeof( vertSpecInfo ) );
 	memset( &fragSpecInfo, 0, sizeof( fragSpecInfo ) );
 	if ( family == VK_SHADER_FAM_STAGE ) {

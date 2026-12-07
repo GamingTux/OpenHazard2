@@ -1712,6 +1712,292 @@ void R_FreeLump(gamelump_t* lump)
 
 #define _R( id ) ri.UI_LoadResource( "*" #id )
 
+/*
+===============
+R_BuildWorldBloomHalos
+
+Scans static BSP world surfaces once at map load (0 ms/frame runtime overhead)
+to extract light-emitting fixtures (surfaceLight / q3map_surfacelight, additive
+emissives, or fullbright lamps/consoles) for zero-FBO Fake-Bloom halos and
+precomputed BSP-clipped volumetric light shafts.
+===============
+*/
+#define MAX_WORLD_BLOOM_HALOS 256
+
+static float R_BloomClamp( float lo, float hi, float v ) {
+	if ( v < lo ) return lo;
+	if ( v > hi ) return hi;
+	return v;
+}
+
+int R_WorldPointCluster( const vec3_t p ) {
+	mnode_t *node = tr.world ? tr.world->nodes : s_worldData.nodes;
+	if ( !node ) {
+		return -1;
+	}
+	while ( node->contents == CONTENTS_NODE ) {
+		const cplane_t *plane = node->plane;
+		float d = DotProduct( p, plane->normal ) - plane->dist;
+		node = ( d >= 0.0f ) ? node->children[0] : node->children[1];
+	}
+	return node->cluster;
+}
+
+static const image_t *R_PickEmissiveStageImage( const shader_t *sh, qboolean *outHasAdditive ) {
+	int s;
+	const image_t *addImg = NULL;
+	const image_t *baseImg = NULL;
+
+	*outHasAdditive = qfalse;
+	if ( !sh ) {
+		return NULL;
+	}
+
+	for ( s = 0; s < sh->numUnfoggedPasses && s < MAX_SHADER_STAGES; s++ ) {
+		const shaderStage_t *st = sh->unfoggedStages[s];
+		const image_t *img;
+		unsigned int sb;
+		if ( !st || !st->active ) {
+			continue;
+		}
+		img = st->bundle[0].image[0];
+		if ( !img || img == tr.whiteImage || img == tr.defaultImage ) {
+			continue;
+		}
+		if ( !baseImg ) {
+			baseImg = img;
+		}
+		sb = st->stateBits;
+		if ( ( sb & VKS_DSTBLEND_BITS ) == VKS_DSTBLEND_ONE &&
+			( ( sb & VKS_SRCBLEND_BITS ) == VKS_SRCBLEND_ONE ||
+			  ( sb & VKS_SRCBLEND_BITS ) == VKS_SRCBLEND_SRC_ALPHA ) ) {
+			*outHasAdditive = qtrue;
+			if ( !addImg ) {
+				addImg = img;
+			}
+		}
+	}
+
+	return addImg ? addImg : baseImg;
+}
+
+static void R_BuildWorldBloomHalos( void ) {
+	worldBloomHalo_t tmp[ MAX_WORLD_BLOOM_HALOS ];
+	int count = 0;
+	int i, j, p;
+
+	s_worldData.bloomHalos = NULL;
+	s_worldData.numBloomHalos = 0;
+
+	if ( !s_worldData.surfaces || s_worldData.numsurfaces <= 0 || !s_worldData.nodes ) {
+		return;
+	}
+
+	for ( i = 0; i < s_worldData.numsurfaces; i++ ) {
+		const msurface_t *surf = &s_worldData.surfaces[i];
+		const shader_t *sh = surf->shader;
+		const image_t *img;
+		qboolean hasAdditive = qfalse;
+		qboolean isLightName = qfalse;
+		vec3_t mins, maxs, center, normal, samplePos, col;
+		float diag, maxC, luma, radius, intensity;
+		int cluster;
+
+		if ( !sh || sh->defaultShader || sh->isSky ) {
+			continue;
+		}
+		if ( sh->surfaceFlags & ( SURF_SKY | SURF_NODRAW | SURF_HINT | SURF_SKIP ) ) {
+			continue;
+		}
+		if ( sh->contentFlags & ( CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_LAVA | CONTENTS_FOG ) ) {
+			continue;
+		}
+		if ( Q_stristr( sh->name, "noglow" ) || Q_stristr( sh->name, "burned" ) ||
+			Q_stristr( sh->name, "glass" ) || Q_stristr( sh->name, "water" ) ||
+			Q_stristr( sh->name, "portal" ) || Q_stristr( sh->name, "sky" ) ||
+			Q_stristr( sh->name, "common/" ) || Q_stristr( sh->name, "decals/" ) ) {
+			continue;
+		}
+
+		img = R_PickEmissiveStageImage( sh, &hasAdditive );
+		isLightName = ( Q_stristr( sh->name, "light" ) || Q_stristr( sh->name, "lamp" ) ||
+			Q_stristr( sh->name, "glow" ) || Q_stristr( sh->name, "alert" ) ||
+			Q_stristr( sh->name, "ember" ) || Q_stristr( sh->name, "beacon" ) ||
+			Q_stristr( sh->name, "lcars" ) || Q_stristr( sh->name, "fire" ) ||
+			Q_stristr( sh->name, "lava" ) || Q_stristr( sh->name, "console" ) ||
+			Q_stristr( sh->name, "panel" ) || Q_stristr( sh->name, "alcove" ) ) ? qtrue : qfalse;
+
+		if ( sh->surfaceLight <= 0.0f ) {
+			if ( !hasAdditive && !( isLightName && ( sh->surfaceFlags & SURF_NOLIGHTMAP ) ) ) {
+				continue;
+			}
+		}
+
+		ClearBounds( mins, maxs );
+		VectorClear( normal );
+		if ( !surf->data ) {
+			continue;
+		}
+		if ( *surf->data == SF_FACE ) {
+			const srfSurfaceFace_t *face = (const srfSurfaceFace_t *)surf->data;
+			if ( face->numPoints < 3 ) {
+				continue;
+			}
+			for ( p = 0; p < face->numPoints; p++ ) {
+				AddPointToBounds( face->points[p], mins, maxs );
+			}
+			VectorCopy( face->plane.normal, normal );
+		} else if ( *surf->data == SF_TRIANGLES ) {
+			const srfTriangles_t *tri = (const srfTriangles_t *)surf->data;
+			if ( tri->numVerts < 3 ) {
+				continue;
+			}
+			for ( p = 0; p < tri->numVerts; p++ ) {
+				AddPointToBounds( tri->verts[p].xyz, mins, maxs );
+				VectorAdd( normal, tri->verts[p].normal, normal );
+			}
+			if ( VectorNormalize( normal ) < 0.001f ) {
+				VectorClear( normal );
+			}
+		} else if ( *surf->data == SF_GRID ) {
+			const srfGridMesh_t *grid = (const srfGridMesh_t *)surf->data;
+			int nv = grid->width * grid->height;
+			if ( nv < 4 ) {
+				continue;
+			}
+			for ( p = 0; p < nv; p++ ) {
+				AddPointToBounds( grid->verts[p].xyz, mins, maxs );
+				VectorAdd( normal, grid->verts[p].normal, normal );
+			}
+			if ( VectorNormalize( normal ) < 0.001f ) {
+				VectorClear( normal );
+			}
+		} else {
+			continue;
+		}
+
+		VectorAdd( mins, maxs, center );
+		VectorScale( center, 0.5f, center );
+		diag = Distance( mins, maxs );
+
+		if ( diag < 5.0f || diag > 220.0f ) {
+			continue;
+		}
+		if ( sh->surfaceLight <= 0.0f && diag > ( isLightName ? 150.0f : 72.0f ) ) {
+			continue;
+		}
+
+		if ( sh->hasSurfaceColor ) {
+			VectorCopy( sh->surfaceColor, col );
+		} else if ( img && img->hasBloomColor ) {
+			VectorCopy( img->bloomColor, col );
+		} else {
+			col[0] = 0.90f;
+			col[1] = 0.88f;
+			col[2] = 0.82f;
+		}
+		maxC = ( col[0] > col[1] ) ? ( ( col[0] > col[2] ) ? col[0] : col[2] ) : ( ( col[1] > col[2] ) ? col[1] : col[2] );
+		if ( maxC < ( ( sh->surfaceLight > 0.0f || ( isLightName && hasAdditive ) ) ? 0.16f : 0.30f ) ) {
+			continue;
+		}
+		luma = col[0] * 0.299f + col[1] * 0.587f + col[2] * 0.114f;
+		col[0] = luma + ( col[0] - luma ) * 1.40f;
+		col[1] = luma + ( col[1] - luma ) * 1.40f;
+		col[2] = luma + ( col[2] - luma ) * 1.40f;
+		maxC = ( col[0] > col[1] ) ? ( ( col[0] > col[2] ) ? col[0] : col[2] ) : ( ( col[1] > col[2] ) ? col[1] : col[2] );
+		if ( maxC > 0.01f ) {
+			float targetPeak = R_BloomClamp( 0.55f, 1.0f, maxC * 1.25f );
+			float s = targetPeak / maxC;
+			col[0] = R_BloomClamp( 0.0f, 1.0f, col[0] * s );
+			col[1] = R_BloomClamp( 0.0f, 1.0f, col[1] * s );
+			col[2] = R_BloomClamp( 0.0f, 1.0f, col[2] * s );
+		}
+
+		VectorMA( center, 8.0f, normal, samplePos );
+		cluster = R_WorldPointCluster( samplePos );
+		if ( cluster < 0 ) {
+			cluster = R_WorldPointCluster( center );
+		}
+
+		radius = R_BloomClamp( 20.0f, 54.0f, diag * 0.48f + 12.0f );
+		if ( sh->surfaceLight > 0.0f ) {
+			float lw = R_BloomClamp( 0.0f, 1.0f, sqrtf( sh->surfaceLight ) * ( 1.0f / 60.0f ) );
+			intensity = 0.62f + 0.38f * lw;
+		} else if ( isLightName && hasAdditive ) {
+			intensity = 0.72f;
+		} else {
+			intensity = 0.58f;
+		}
+
+		{
+			float shaftLen = 0.0f;
+			float maxReach = 0.0f;
+			qboolean primaryLamp = ( sh->surfaceLight > 0.0f || ( isLightName && hasAdditive ) ) ? qtrue : qfalse;
+			if ( normal[2] < -0.35f ) {
+				maxReach = R_BloomClamp( 88.0f, 175.0f, radius * 3.3f );
+			} else if ( normal[2] <= 0.15f && primaryLamp && radius >= 24.0f &&
+				!Q_stristr( sh->name, "lcars" ) && !Q_stristr( sh->name, "console" ) && !Q_stristr( sh->name, "panel" ) ) {
+				maxReach = R_BloomClamp( 64.0f, 112.0f, radius * 2.1f );
+			}
+			if ( maxReach > 0.0f && cluster >= 0 ) {
+				float step;
+				for ( step = 12.0f; step <= maxReach; step += 8.0f ) {
+					vec3_t probe;
+					VectorMA( samplePos, step, normal, probe );
+					if ( R_WorldPointCluster( probe ) < 0 ) {
+						break;
+					}
+					shaftLen = step;
+				}
+				if ( shaftLen < 30.0f ) {
+					shaftLen = 0.0f;
+				}
+			}
+
+			for ( j = 0; j < count; j++ ) {
+				float d2 = DistanceSquared( tmp[j].origin, samplePos );
+				if ( d2 < 56.0f * 56.0f && DotProduct( tmp[j].normal, normal ) >= 0.30f ) {
+					VectorAdd( tmp[j].origin, samplePos, tmp[j].origin );
+					VectorScale( tmp[j].origin, 0.5f, tmp[j].origin );
+					tmp[j].radius = ( tmp[j].radius > radius ? tmp[j].radius : radius ) + 3.0f;
+					if ( tmp[j].radius > 62.0f ) tmp[j].radius = 62.0f;
+					if ( shaftLen > tmp[j].shaftLength ) {
+						tmp[j].shaftLength = shaftLen;
+					}
+					if ( intensity > tmp[j].intensity ) {
+						tmp[j].intensity = intensity;
+						VectorCopy( col, tmp[j].color );
+					}
+					break;
+				}
+			}
+			if ( j < count || count >= MAX_WORLD_BLOOM_HALOS ) {
+				continue;
+			}
+
+			VectorCopy( samplePos, tmp[count].origin );
+			VectorCopy( normal, tmp[count].normal );
+			VectorCopy( col, tmp[count].color );
+			tmp[count].radius = radius;
+			tmp[count].intensity = intensity;
+			tmp[count].shaftLength = shaftLen;
+			tmp[count].cluster = cluster;
+			count++;
+		}
+	}
+
+	if ( count > 0 ) {
+		int shafts = 0;
+		for ( i = 0; i < count; i++ ) {
+			if ( tmp[i].shaftLength >= 34.0f ) shafts++;
+		}
+		s_worldData.bloomHalos = (worldBloomHalo_t *)ri.Hunk_Alloc( count * sizeof( worldBloomHalo_t ), h_low );
+		Com_Memcpy( s_worldData.bloomHalos, tmp, count * sizeof( worldBloomHalo_t ) );
+		s_worldData.numBloomHalos = count;
+		ri.Printf( PRINT_ALL, "OpenHazard2 Direct-FX: %i static light halos (%i light shafts)\n", count, shafts );
+	}
+}
+
 void RE_LoadWorldMap( const char *name ) {
     int			i;
     dheader_t	header;
@@ -1897,6 +2183,8 @@ void RE_LoadWorldMap( const char *name ) {
     _R(98);
     R_FreeLump(&lump);
     _R(99);
+
+    R_BuildWorldBloomHalos();
 
     tr.world = &s_worldData;
 

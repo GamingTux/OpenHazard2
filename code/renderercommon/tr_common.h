@@ -90,6 +90,8 @@ typedef struct image_s {
 	int			r_sequence;
 	int			UseCount;
 	int			imgStamp;	/* creation ordinal: a recycled slot wears a new one */
+	vec3_t		bloomColor;	/* dominant bright emissive tint for zero-FBO Direct-FX */
+	qboolean	hasBloomColor;
 } image_t;
 
 #define LIGHTMAP_2D         -4	

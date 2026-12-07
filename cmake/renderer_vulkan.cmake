@@ -57,6 +57,7 @@ set(RENDERER_VULKAN_SOURCES
     ${SOURCE_DIR}/renderervulkan/tr_swipe.cpp
     ${SOURCE_DIR}/renderervulkan/tr_ghost.cpp
     ${SOURCE_DIR}/renderervulkan/vk_shade.c
+    ${SOURCE_DIR}/renderervulkan/vk_directfx.c
     ${SOURCE_DIR}/renderervulkan/vk_vbo.c
     ${SOURCE_DIR}/renderervulkan/vk_backend_module.c
     ${SOURCE_DIR}/renderervulkan/tr_util.cpp

@@ -2123,6 +2123,14 @@ static qboolean ParseShader( char **text, qboolean picmip )
 				shader.clampTime = atof(token);
 			}
 		}
+		else if ( !Q_stricmp( token, "q3map_surfacelight" ) ) {
+			token = COM_ParseExt( text, qfalse );
+			if ( token[0] ) {
+				shader.surfaceLight = atof( token );
+			}
+			SkipRestOfLine( text );
+			continue;
+		}
 		else if ( !Q_stricmpn( token, "q3map", 5 ) ) {
 			SkipRestOfLine( text );
 			continue;
@@ -2134,6 +2142,27 @@ static qboolean ParseShader( char **text, qboolean picmip )
 				|| !Q_stricmp( token, "surfaceDensity" ) ) {
 			if ( !Q_stricmp( token, "surfaceParm" )) {
 				ParseSurfaceParm( text );
+				continue;
+			}
+			if ( !Q_stricmp( token, "surfaceLight" ) ) {
+				token = COM_ParseExt( text, qfalse );
+				if ( token[0] ) {
+					shader.surfaceLight = atof( token );
+				}
+				SkipRestOfLine( text );
+				continue;
+			}
+			if ( !Q_stricmp( token, "surfaceColor" ) ) {
+				int ci;
+				for ( ci = 0; ci < 3; ci++ ) {
+					token = COM_ParseExt( text, qfalse );
+					if ( !token[0] ) break;
+					shader.surfaceColor[ci] = atof( token );
+				}
+				if ( ci == 3 ) {
+					shader.hasSurfaceColor = qtrue;
+				}
+				SkipRestOfLine( text );
 				continue;
 			}
 			SkipRestOfLine(text);
@@ -3216,6 +3245,50 @@ static shader_t *FinishShader( void ) {
 		 && unfoggedStages[0].rgbGen == CGEN_LIGHTING_SPHERICAL
 		 && unfoggedStages[0].alphaGen == AGEN_IDENTITY) ? 1 : 0;
 
+	/* Classify shader once for zero-FBO Direct-FX energy beam glow (Phasers, Borg lasers, arcs) */
+	{
+		qboolean isExcluded = qfalse;
+		qboolean isEmissive = qfalse;
+		const image_t *bImg = NULL;
+		int bs;
+
+		if ( Q_stristr( shader.name, "smoke" ) || Q_stristr( shader.name, "rope" ) ||
+			Q_stristr( shader.name, "cable" ) || Q_stristr( shader.name, "wire" ) ||
+			Q_stristr( shader.name, "shadow" ) || Q_stristr( shader.name, "mark" ) ||
+			Q_stristr( shader.name, "decal" ) || Q_stristr( shader.name, "scorch" ) ||
+			Q_stristr( shader.name, "spark" ) || Q_stristr( shader.name, "blood" ) ||
+			Q_stristr( shader.name, "water" ) || Q_stristr( shader.name, "rain" ) ||
+			Q_stristr( shader.name, "snow" ) || Q_stristr( shader.name, "dust" ) ) {
+			isExcluded = qtrue;
+		}
+		for ( bs = 0; bs < MAX_SHADER_STAGES && unfoggedStages[bs].active; bs++ ) {
+			unsigned int sb = unfoggedStages[bs].stateBits;
+			unsigned int srcB = sb & VKS_SRCBLEND_BITS;
+			unsigned int dstB = sb & VKS_DSTBLEND_BITS;
+			const image_t *img = unfoggedStages[bs].bundle[0].image[0];
+			if ( img && !bImg && img != tr.whiteImage && img != tr.defaultImage ) {
+				bImg = img;
+			}
+			if ( !isExcluded && dstB == VKS_DSTBLEND_ONE &&
+				( srcB == VKS_SRCBLEND_ONE || srcB == VKS_SRCBLEND_SRC_ALPHA ) ) {
+				isEmissive = qtrue;
+			}
+		}
+		if ( !isExcluded && !isEmissive ) {
+			if ( Q_stristr( shader.name, "phaser" ) || Q_stristr( shader.name, "laser" ) ||
+				Q_stristr( shader.name, "beam" ) || Q_stristr( shader.name, "imod" ) ||
+				Q_stristr( shader.name, "plasma" ) || Q_stristr( shader.name, "bolt" ) ||
+				Q_stristr( shader.name, "elec" ) || Q_stristr( shader.name, "arc" ) ||
+				Q_stristr( shader.name, "borg" ) || Q_stristr( shader.name, "stasis" ) ||
+				Q_stristr( shader.name, "tetrion" ) || Q_stristr( shader.name, "energy" ) ||
+				Q_stristr( shader.name, "tricorder" ) || Q_stristr( shader.name, "disruptor" ) ) {
+				isEmissive = qtrue;
+			}
+		}
+		shader.beamGlowMode = isExcluded ? 2 : ( isEmissive ? 1 : 0 );
+		shader.beamGlowImg = bImg;
+	}
+
 	ComputeStageIteratorFunc();
 
 	return GeneratePermanentShader();
@@ -3798,8 +3871,60 @@ static void CreateInternalShaders( void ) {
 	tr.shadowShader = FinishShader();
 }
 
+static shader_t *R_MakeDirectFxShader( const char *name, image_t *img, int sort,
+									   unsigned int stateBits, qboolean polygonOffset )
+{
+	Com_Memset( &shader, 0, sizeof( shader ) );
+	Com_Memset( &unfoggedStages, 0, sizeof( unfoggedStages ) );
+	Com_Memset( &fogStages, 0, sizeof( fogStages ) );
+	Com_Memset( &globalFogStages, 0, sizeof( globalFogStages ) );
+
+	Q_strncpyz( shader.name, name, sizeof( shader.name ) );
+	shader.lightmapIndex = LIGHTMAP_NONE;
+	shader.cullType = CT_TWO_SIDED;
+	shader.sort = sort;
+	shader.polygonOffset = polygonOffset;
+	shader.noMipMaps = qtrue;
+	shader.noPicMip = qtrue;
+
+	unfoggedStages[0].bundle[0].image[0] = img ? img : tr.whiteImage;
+	unfoggedStages[0].bundle[0].tcGen = TCGEN_TEXTURE;
+	unfoggedStages[0].rgbGen = CGEN_EXACT_VERTEX;
+	unfoggedStages[0].alphaGen = AGEN_VERTEX;
+	unfoggedStages[0].active = qtrue;
+	unfoggedStages[0].stateBits = stateBits;
+
+	currentShader = NULL;
+	shader_noFog = qtrue;
+	return FinishShader();
+}
+
 static void CreateExternalShaders( void ) {
 	tr.flareShader = 0;
+
+	/* OpenHazard2 Zero-FBO Direct-FX batched internal shaders */
+	tr.bloomHaloShader = R_MakeDirectFxShader( "<bloomHalo>", tr.bloomHaloImage, SS_BLEND1,
+		VKS_SRCBLEND_ONE | VKS_DSTBLEND_ONE, qfalse );
+
+	tr.beamGlowShader = R_MakeDirectFxShader( "<beamGlow>", tr.beamGlowImage, SS_BLEND1,
+		VKS_SRCBLEND_ONE | VKS_DSTBLEND_ONE, qfalse );
+
+	tr.vignetteShader = R_MakeDirectFxShader( "<directVignette>", tr.vignetteImage, SS_BLEND1,
+		VKS_SRCBLEND_SRC_ALPHA | VKS_DSTBLEND_ONE_MINUS_SRC_ALPHA | VKS_DEPTHTEST_DISABLE, qfalse );
+
+	tr.edgeGlowShader = R_MakeDirectFxShader( "<directEdgeGlow>", tr.vignetteImage, SS_BLEND1,
+		VKS_SRCBLEND_SRC_ALPHA | VKS_DSTBLEND_ONE | VKS_DEPTHTEST_DISABLE, qfalse );
+
+	tr.lightShaftShader = R_MakeDirectFxShader( "<lightShaft>", tr.lightShaftImage, SS_BLEND1,
+		VKS_SRCBLEND_ONE | VKS_DSTBLEND_ONE, qfalse );
+
+	tr.contactShadowShader = R_MakeDirectFxShader( "<contactShadow>", tr.contactShadowImage, SS_DECAL,
+		VKS_SRCBLEND_SRC_ALPHA | VKS_DSTBLEND_ONE_MINUS_SRC_ALPHA, qtrue );
+
+	tr.atmosphereShader = R_MakeDirectFxShader( "<directAtmosphere>", tr.whiteImage, SS_BLEND1,
+		VKS_SRCBLEND_SRC_ALPHA | VKS_DSTBLEND_ONE_MINUS_SRC_ALPHA, qfalse );
+
+	shader_noFog = qfalse;
 }
 
 void R_StartupShaders(void)

@@ -104,34 +104,59 @@ static qboolean VK_Target_DeferredClear( void )
 	return ( cv && cv->integer ) ? qtrue : qfalse;
 }
 
-VkRenderPass VK_Target_MakePass( VkFormat colourFormat, VkImageLayout finalLayout, qboolean withDepth,
-								 VkAttachmentLoadOp colourLoad )
+static VkSampleCountFlagBits VK_Target_PickSamples( void )
 {
-	VkAttachmentDescription attachments[2];
+	cvar_t *cv = r_ext_multisample ? r_ext_multisample
+								   : ri.Cvar_Get( "r_ext_multisample", "4", CVAR_ARCHIVE | CVAR_LATCH );
+	int req = cv ? cv->integer : 0;
+	VkSampleCountFlags avail;
+
+	if ( req < 2 ) {
+		return VK_SAMPLE_COUNT_1_BIT;
+	}
+	avail = vk.deviceProps.limits.framebufferColorSampleCounts
+			& vk.deviceProps.limits.framebufferDepthSampleCounts;
+
+	if ( req >= 8 && ( avail & VK_SAMPLE_COUNT_8_BIT ) ) return VK_SAMPLE_COUNT_8_BIT;
+	if ( req >= 4 && ( avail & VK_SAMPLE_COUNT_4_BIT ) ) return VK_SAMPLE_COUNT_4_BIT;
+	if ( req >= 2 && ( avail & VK_SAMPLE_COUNT_2_BIT ) ) return VK_SAMPLE_COUNT_2_BIT;
+	return VK_SAMPLE_COUNT_1_BIT;
+}
+
+VkRenderPass VK_Target_MakePass( VkFormat colourFormat, VkImageLayout finalLayout, qboolean withDepth,
+								 VkAttachmentLoadOp colourLoad, VkSampleCountFlagBits samples )
+{
+	VkAttachmentDescription attachments[3];
 	VkAttachmentReference colourRef;
 	VkAttachmentReference depthRef;
+	VkAttachmentReference resolveRef;
 	VkSubpassDescription subpass;
 	VkSubpassDependency dependencies[2];
 	VkRenderPassCreateInfo createInfo;
 	VkRenderPass pass = VK_NULL_HANDLE;
+	qboolean useMsaa = ( samples > VK_SAMPLE_COUNT_1_BIT ) ? qtrue : qfalse;
 	uint32_t attachmentCount = 1;
 	VkResult result;
 
 	memset( &attachments, 0, sizeof( attachments ) );
 	memset( &colourRef, 0, sizeof( colourRef ) );
 	memset( &depthRef, 0, sizeof( depthRef ) );
+	memset( &resolveRef, 0, sizeof( resolveRef ) );
 	memset( &subpass, 0, sizeof( subpass ) );
 	memset( &dependencies, 0, sizeof( dependencies ) );
 	memset( &createInfo, 0, sizeof( createInfo ) );
 
 	attachments[0].format = colourFormat;
-	attachments[0].samples = VK_SAMPLE_COUNT_1_BIT;
+	attachments[0].samples = samples;
 	attachments[0].loadOp = colourLoad;
-	attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+	/* When MSAA is active, attachment 0 is a transient on-chip tile buffer resolved
+	   at subpass end into attachment[resolveIdx] — STORE_OP_DONT_CARE avoids writing
+	   4x color samples to RAM on VideoCore VII / TBDR GPUs. */
+	attachments[0].storeOp = useMsaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
 	attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 	attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 	attachments[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-	attachments[0].finalLayout = finalLayout;
+	attachments[0].finalLayout = useMsaa ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : finalLayout;
 
 	colourRef.attachment = 0;
 	colourRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -142,7 +167,7 @@ VkRenderPass VK_Target_MakePass( VkFormat colourFormat, VkImageLayout finalLayou
 
 	if ( withDepth && vk.depthFormat != VK_FORMAT_UNDEFINED ) {
 		attachments[1].format = vk.depthFormat;
-		attachments[1].samples = VK_SAMPLE_COUNT_1_BIT;
+		attachments[1].samples = samples;
 		attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 		attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 		/* the volume pass counts stencil from zero, so the pass clears it and
@@ -157,6 +182,23 @@ VkRenderPass VK_Target_MakePass( VkFormat colourFormat, VkImageLayout finalLayou
 		depthRef.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 		subpass.pDepthStencilAttachment = &depthRef;
 		attachmentCount = 2;
+	}
+
+	if ( useMsaa ) {
+		uint32_t resolveIdx = attachmentCount;
+		attachments[resolveIdx].format = colourFormat;
+		attachments[resolveIdx].samples = VK_SAMPLE_COUNT_1_BIT;
+		attachments[resolveIdx].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+		attachments[resolveIdx].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+		attachments[resolveIdx].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+		attachments[resolveIdx].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+		attachments[resolveIdx].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		attachments[resolveIdx].finalLayout = finalLayout;
+
+		resolveRef.attachment = resolveIdx;
+		resolveRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+		subpass.pResolveAttachments = &resolveRef;
+		attachmentCount++;
 	}
 
 	dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
@@ -204,6 +246,74 @@ VkRenderPass VK_Target_MakePass( VkFormat colourFormat, VkImageLayout finalLayou
 	return pass;
 }
 
+static qboolean VK_Target_MsaaColorCreate( void )
+{
+	VkImageCreateInfo createInfo;
+	VkImageViewCreateInfo viewInfo;
+
+	if ( vk.msaaSamples <= VK_SAMPLE_COUNT_1_BIT ) {
+		return qtrue;
+	}
+
+	memset( &createInfo, 0, sizeof( createInfo ) );
+	createInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+	createInfo.imageType = VK_IMAGE_TYPE_2D;
+	createInfo.format = vk.swapchainFormat;
+	createInfo.extent.width = vk.swapchainExtent.width;
+	createInfo.extent.height = vk.swapchainExtent.height;
+	createInfo.extent.depth = 1;
+	createInfo.mipLevels = 1;
+	createInfo.arrayLayers = 1;
+	createInfo.samples = vk.msaaSamples;
+	createInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+	createInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+					   | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+	createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	createInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+	if ( !VK_Guard_Result( VK_GSITE_ALLOC, qvk.CreateImage( vk.device, &createInfo, NULL, &vk.msaaColorImage ),
+						   "vkCreateImage(msaaColor)" ) ) {
+		return qfalse;
+	}
+
+	if ( !VK_Memory_AllocImage( vk.msaaColorImage,
+							   VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT
+							   | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+							   &vk.msaaColorMemory ) ) {
+		return qfalse;
+	}
+
+	memset( &viewInfo, 0, sizeof( viewInfo ) );
+	viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+	viewInfo.image = vk.msaaColorImage;
+	viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+	viewInfo.format = vk.swapchainFormat;
+	viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	viewInfo.subresourceRange.levelCount = 1;
+	viewInfo.subresourceRange.layerCount = 1;
+
+	return VK_Guard_Result( VK_GSITE_ALLOC, qvk.CreateImageView( vk.device, &viewInfo, NULL, &vk.msaaColorView ),
+							"vkCreateImageView(msaaColor)" );
+}
+
+static void VK_Target_MsaaColorDestroy( void )
+{
+	if ( vk.msaaColorView != VK_NULL_HANDLE && qvk.DestroyImageView ) {
+		qvk.DestroyImageView( vk.device, vk.msaaColorView, NULL );
+	}
+	vk.msaaColorView = VK_NULL_HANDLE;
+
+	if ( vk.msaaColorImage != VK_NULL_HANDLE && qvk.DestroyImage ) {
+		qvk.DestroyImage( vk.device, vk.msaaColorImage, NULL );
+	}
+	vk.msaaColorImage = VK_NULL_HANDLE;
+
+	if ( vk.msaaColorMemory != VK_NULL_HANDLE && qvk.FreeMemory ) {
+		qvk.FreeMemory( vk.device, vk.msaaColorMemory, NULL );
+	}
+	vk.msaaColorMemory = VK_NULL_HANDLE;
+}
+
 static qboolean VK_Target_DepthCreate( void )
 {
 	VkImageCreateInfo createInfo;
@@ -222,7 +332,7 @@ static qboolean VK_Target_DepthCreate( void )
 	createInfo.extent.depth = 1;
 	createInfo.mipLevels = 1;
 	createInfo.arrayLayers = 1;
-	createInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+	createInfo.samples = ( vk.msaaSamples > VK_SAMPLE_COUNT_1_BIT ) ? vk.msaaSamples : VK_SAMPLE_COUNT_1_BIT;
 	createInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
 	createInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
 					   | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
@@ -284,19 +394,26 @@ qboolean VK_Target_Init( void )
 	}
 
 	VK_Target_PickDepth();
+	vk.msaaSamples = VK_Target_PickSamples();
 
 	/* the walk's debt of a colour clear rides on the load op the pass is built
 	   with, so the two are chosen together and never disagree at run time */
 	vk.colorLoadDeferred = VK_Target_DeferredClear();
 	vk.renderPass = VK_Target_MakePass( vk.swapchainFormat, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, qtrue,
 										vk.colorLoadDeferred ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
-															 : VK_ATTACHMENT_LOAD_OP_CLEAR );
-	/* an offscreen target's clear is its content: it keeps the load-op clear */
+															 : VK_ATTACHMENT_LOAD_OP_CLEAR,
+										vk.msaaSamples );
+	/* an offscreen target's clear is its content: it keeps the 1x load-op clear */
 	vk.offscreenPass = VK_Target_MakePass( VK_FORMAT_R8G8B8A8_UNORM,
 										   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, qfalse,
-										   VK_ATTACHMENT_LOAD_OP_CLEAR );
+										   VK_ATTACHMENT_LOAD_OP_CLEAR,
+										   VK_SAMPLE_COUNT_1_BIT );
 
 	if ( vk.renderPass == VK_NULL_HANDLE ) {
+		return qfalse;
+	}
+
+	if ( !VK_Target_MsaaColorCreate() ) {
 		return qfalse;
 	}
 
@@ -312,16 +429,27 @@ qboolean VK_Target_Init( void )
 	vk.framebufferCount = vk.swapchainImageCount;
 
 	for ( i = 0; i < vk.swapchainImageCount; i++ ) {
-		VkImageView attachments[2];
+		VkImageView attachments[3];
 		VkFramebufferCreateInfo createInfo;
+		uint32_t attCount = 0;
 
-		attachments[0] = vk.swapchainViews[i];
-		attachments[1] = vk.depthView;
+		if ( vk.msaaSamples > VK_SAMPLE_COUNT_1_BIT ) {
+			attachments[attCount++] = vk.msaaColorView;
+			if ( vk.depthView != VK_NULL_HANDLE ) {
+				attachments[attCount++] = vk.depthView;
+			}
+			attachments[attCount++] = vk.swapchainViews[i];
+		} else {
+			attachments[attCount++] = vk.swapchainViews[i];
+			if ( vk.depthView != VK_NULL_HANDLE ) {
+				attachments[attCount++] = vk.depthView;
+			}
+		}
 
 		memset( &createInfo, 0, sizeof( createInfo ) );
 		createInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
 		createInfo.renderPass = vk.renderPass;
-		createInfo.attachmentCount = ( vk.depthView != VK_NULL_HANDLE ) ? 2 : 1;
+		createInfo.attachmentCount = attCount;
 		createInfo.pAttachments = attachments;
 		createInfo.width = vk.swapchainExtent.width;
 		createInfo.height = vk.swapchainExtent.height;
@@ -335,6 +463,9 @@ qboolean VK_Target_Init( void )
 	}
 
 	vk.targetReady = qtrue;
+	ri.Printf( PRINT_ALL, "OpenHazard2 Vulkan target: %ux%u (%ux zero-FBO MSAA)\n",
+			   vk.swapchainExtent.width, vk.swapchainExtent.height,
+			   (unsigned)( vk.msaaSamples > VK_SAMPLE_COUNT_1_BIT ? vk.msaaSamples : 1 ) );
 
 	return qtrue;
 }
@@ -342,6 +473,7 @@ qboolean VK_Target_Init( void )
 void VK_Target_Shutdown( void )
 {
 	VK_Target_FramebuffersDestroy();
+	VK_Target_MsaaColorDestroy();
 
 	if ( vk.depthView != VK_NULL_HANDLE && qvk.DestroyImageView ) {
 		qvk.DestroyImageView( vk.device, vk.depthView, NULL );
@@ -375,6 +507,7 @@ void VK_Target_Shutdown( void )
 qboolean VK_Target_Recreate( void )
 {
 	VK_Target_FramebuffersDestroy();
+	VK_Target_MsaaColorDestroy();
 
 	if ( vk.depthView != VK_NULL_HANDLE && qvk.DestroyImageView ) {
 		qvk.DestroyImageView( vk.device, vk.depthView, NULL );
@@ -387,6 +520,14 @@ qboolean VK_Target_Recreate( void )
 	if ( vk.depthMemory != VK_NULL_HANDLE && qvk.FreeMemory ) {
 		qvk.FreeMemory( vk.device, vk.depthMemory, NULL );
 		vk.depthMemory = VK_NULL_HANDLE;
+	}
+	if ( vk.renderPass != VK_NULL_HANDLE && qvk.DestroyRenderPass ) {
+		qvk.DestroyRenderPass( vk.device, vk.renderPass, NULL );
+		vk.renderPass = VK_NULL_HANDLE;
+	}
+	if ( vk.offscreenPass != VK_NULL_HANDLE && qvk.DestroyRenderPass ) {
+		qvk.DestroyRenderPass( vk.device, vk.offscreenPass, NULL );
+		vk.offscreenPass = VK_NULL_HANDLE;
 	}
 
 	if ( !VK_Target_Init() ) {

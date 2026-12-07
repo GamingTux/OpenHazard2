@@ -1601,6 +1601,73 @@ static int	s_refreshSlot = -1;
 /* creation ordinal: only a fresh image_t ever carries a given stamp */
 static int	s_imageStamp;
 
+static void R_ExtractBloomColor( image_t *image, const byte *pic, int width, int height, int vkCompressMode )
+{
+	float ar = 0.0f, ag = 0.0f, ab = 0.0f, acnt = 0.0f;
+	float br = 0.0f, bg = 0.0f, bb = 0.0f, bcnt = 0.0f;
+
+	image->hasBloomColor = qfalse;
+	VectorClear( image->bloomColor );
+
+	if ( !pic || width <= 0 || height <= 0 || image->imgName[0] == '*' ) {
+		return;
+	}
+
+	if ( vkCompressMode ) {
+		int blockSize = ( vkCompressMode == VK_TF_DXT1 ) ? 8 : 16;
+		int colorOff  = ( vkCompressMode == VK_TF_DXT1 ) ? 0 : 8;
+		int bw = ( width + 3 ) / 4;
+		int bh = ( height + 3 ) / 4;
+		int numBlocks = bw * bh;
+		int stride = ( numBlocks > 512 ) ? ( numBlocks / 512 ) : 1;
+		int b;
+
+		for ( b = 0; b < numBlocks; b += stride ) {
+			const byte *blk = pic + b * blockSize + colorOff;
+			int e;
+			for ( e = 0; e < 2; e++ ) {
+				unsigned short rgb565 = (unsigned short)( blk[e * 2] | ( blk[e * 2 + 1] << 8 ) );
+				float r = (float)( ( rgb565 >> 11 ) & 31 ) * ( 1.0f / 31.0f );
+				float g = (float)( ( rgb565 >> 5 ) & 63 ) * ( 1.0f / 63.0f );
+				float bl = (float)( rgb565 & 31 ) * ( 1.0f / 31.0f );
+				float luma = r * 0.299f + g * 0.587f + bl * 0.114f;
+				ar += r; ag += g; ab += bl; acnt += 1.0f;
+				if ( luma >= 0.28f ) {
+					br += r; bg += g; bb += bl; bcnt += 1.0f;
+				}
+			}
+		}
+	} else {
+		int numPixels = width * height;
+		int stride = ( numPixels > 1024 ) ? ( numPixels / 1024 ) : 1;
+		int p;
+
+		for ( p = 0; p < numPixels; p += stride ) {
+			const byte *px = pic + p * 4;
+			float r = px[0] * ( 1.0f / 255.0f );
+			float g = px[1] * ( 1.0f / 255.0f );
+			float bl = px[2] * ( 1.0f / 255.0f );
+			float luma = r * 0.299f + g * 0.587f + bl * 0.114f;
+			ar += r; ag += g; ab += bl; acnt += 1.0f;
+			if ( luma >= 0.28f ) {
+				br += r; bg += g; bb += bl; bcnt += 1.0f;
+			}
+		}
+	}
+
+	if ( bcnt >= 1.0f ) {
+		image->bloomColor[0] = br / bcnt;
+		image->bloomColor[1] = bg / bcnt;
+		image->bloomColor[2] = bb / bcnt;
+		image->hasBloomColor = qtrue;
+	} else if ( acnt > 0.0f ) {
+		image->bloomColor[0] = ar / acnt;
+		image->bloomColor[1] = ag / acnt;
+		image->bloomColor[2] = ab / acnt;
+		image->hasBloomColor = qtrue;
+	}
+}
+
 image_t* R_CreateImageOld(
 	const char* name,
 	byte* pic,
@@ -1771,6 +1838,8 @@ image_t* R_CreateImageOld(
 	image->wrapClampModeX = getGLClampType( VK_TWRAP_S, textureMode );
 	image->wrapClampModeY = getGLClampType( VK_TWRAP_T, textureMode );
 	image->imgStamp = ++s_imageStamp;
+
+	R_ExtractBloomColor( image, pic, width, height, vkCompressMode );
 
 	/* probe-only source census: intentionally not called (see the note above the
 	   upload block).  The recorder still exists for a future armed build. */
@@ -2876,6 +2945,157 @@ void R_CreateBuiltinImages(void) {
 	R_CreateDlightImage();
 
 	R_CreateFogImage();
+
+	/* Procedural 64x64 2-lobe Gaussian glow texture for zero-FBO Fake-Bloom & dynamic light halos */
+	{
+		byte halo[64][64][4];
+		int hx, hy;
+		for ( hy = 0; hy < 64; hy++ ) {
+			float dy = ( (float)hy + 0.5f ) * ( 2.0f / 64.0f ) - 1.0f;
+			for ( hx = 0; hx < 64; hx++ ) {
+				float dx = ( (float)hx + 0.5f ) * ( 2.0f / 64.0f ) - 1.0f;
+				float r2 = dx * dx + dy * dy;
+				float v = 0.0f;
+				int b;
+				if ( r2 < 1.0f ) {
+					float edge = 1.0f - r2;
+					edge *= edge;
+					v = ( 0.35f * expf( -r2 * 10.0f ) + 0.65f * expf( -r2 * 2.6f ) ) * edge;
+				}
+				b = (int)( v * 255.0f + 0.5f );
+				if ( b < 0 ) b = 0;
+				else if ( b > 255 ) b = 255;
+				halo[hy][hx][0] = (byte)b;
+				halo[hy][hx][1] = (byte)b;
+				halo[hy][hx][2] = (byte)b;
+				halo[hy][hx][3] = (byte)b;
+			}
+		}
+		tr.bloomHaloImage = R_CreateImageOld( "*bloomHalo", (byte *)halo, 64, 64, 0, 1, qfalse, qtrue, qtrue, 0, 1 );
+		tr.bloomHaloImage->r_sequence = -1;
+	}
+
+	/* Procedural 64x16 2-lobe Gaussian energy beam aura sheath (Phasers, Compression, Borg lasers) */
+	{
+		byte beam[16][64][4];
+		int bx, by;
+		for ( by = 0; by < 16; by++ ) {
+			float v = ( (float)by + 0.5f ) * ( 1.0f / 16.0f );
+			float tip = 1.0f;
+			if ( v < 0.08f ) {
+				float t = v * ( 1.0f / 0.08f );
+				tip = t * t * ( 3.0f - 2.0f * t );
+			} else if ( v > 0.92f ) {
+				float t = ( 1.0f - v ) * ( 1.0f / 0.08f );
+				tip = t * t * ( 3.0f - 2.0f * t );
+			}
+			for ( bx = 0; bx < 64; bx++ ) {
+				float dx = ( (float)bx + 0.5f ) * ( 2.0f / 64.0f ) - 1.0f;
+				float r2 = dx * dx;
+				float edge = 1.0f - r2;
+				float val = 0.0f;
+				int b;
+				if ( edge > 0.0f ) {
+					edge *= edge;
+					val = ( 0.38f * expf( -r2 * 11.0f ) + 0.62f * expf( -r2 * 2.5f ) ) * edge * tip;
+				}
+				b = (int)( val * 255.0f + 0.5f );
+				if ( b < 0 ) b = 0;
+				else if ( b > 255 ) b = 255;
+				beam[by][bx][0] = (byte)b;
+				beam[by][bx][1] = (byte)b;
+				beam[by][bx][2] = (byte)b;
+				beam[by][bx][3] = (byte)b;
+			}
+		}
+		tr.beamGlowImage = R_CreateImageOld( "*beamGlow", (byte *)beam, 64, 16, 0, 1, qfalse, qtrue, qtrue, 0, 1 );
+		tr.beamGlowImage->r_sequence = -1;
+	}
+
+	/* Procedural 64x64 radial alpha edge vignette & peripheral glow mask (smoothstep(0.45, 1.55, r^2)) */
+	{
+		byte vig[64][64][4];
+		int vx, vy;
+		for ( vy = 0; vy < 64; vy++ ) {
+			float dy = ( (float)vy + 0.5f ) * ( 2.0f / 64.0f ) - 1.0f;
+			for ( vx = 0; vx < 64; vx++ ) {
+				float dx = ( (float)vx + 0.5f ) * ( 2.0f / 64.0f ) - 1.0f;
+				float r2 = dx * dx + dy * dy;
+				float t = ( r2 - 0.45f ) * ( 1.0f / ( 1.55f - 0.45f ) );
+				float v;
+				int a;
+				if ( t < 0.0f ) t = 0.0f;
+				else if ( t > 1.0f ) t = 1.0f;
+				v = t * t * ( 3.0f - 2.0f * t );
+				a = (int)( v * 255.0f + 0.5f );
+				if ( a < 0 ) a = 0;
+				else if ( a > 255 ) a = 255;
+				vig[vy][vx][0] = 255;
+				vig[vy][vx][1] = 255;
+				vig[vy][vx][2] = 255;
+				vig[vy][vx][3] = (byte)a;
+			}
+		}
+		tr.vignetteImage = R_CreateImageOld( "*vignette", (byte *)vig, 64, 64, 0, 1, qfalse, qtrue, qtrue, 0, 1 );
+		tr.vignetteImage->r_sequence = -1;
+	}
+
+	/* Procedural 64x64 volumetric light-shaft beam texture (sin^2 side fade + organic top fade-in + quadratic length fade) */
+	{
+		byte shaft[64][64][4];
+		int sx, sy;
+		for ( sy = 0; sy < 64; sy++ ) {
+			float v = ( (float)sy + 0.5f ) * ( 1.0f / 64.0f );
+			float top = v * ( 1.0f / 0.16f );
+			float bot = 1.0f - v;
+			float vy;
+			if ( top < 0.0f ) top = 0.0f;
+			else if ( top > 1.0f ) top = 1.0f;
+			vy = ( top * top * ( 3.0f - 2.0f * top ) ) * ( bot * bot );
+			for ( sx = 0; sx < 64; sx++ ) {
+				float u = ( (float)sx + 0.5f ) * ( 1.0f / 64.0f );
+				float edge = sinf( u * (float)M_PI );
+				float val = ( edge * edge ) * vy;
+				int b = (int)( val * 255.0f + 0.5f );
+				if ( b < 0 ) b = 0;
+				else if ( b > 255 ) b = 255;
+				shaft[sy][sx][0] = (byte)b;
+				shaft[sy][sx][1] = (byte)b;
+				shaft[sy][sx][2] = (byte)b;
+				shaft[sy][sx][3] = (byte)b;
+			}
+		}
+		tr.lightShaftImage = R_CreateImageOld( "*lightShaft", (byte *)shaft, 64, 64, 0, 1, qfalse, qtrue, qtrue, 0, 1 );
+		tr.lightShaftImage->r_sequence = -1;
+	}
+
+	/* Procedural 64x64 soft Gaussian radial contact shadow (black RGB, smooth alpha falloff) */
+	{
+		byte shd[64][64][4];
+		int cx, cy;
+		for ( cy = 0; cy < 64; cy++ ) {
+			float dy = ( (float)cy + 0.5f ) * ( 2.0f / 64.0f ) - 1.0f;
+			for ( cx = 0; cx < 64; cx++ ) {
+				float dx = ( (float)cx + 0.5f ) * ( 2.0f / 64.0f ) - 1.0f;
+				float r2 = dx * dx + dy * dy;
+				float val = 0.0f;
+				int a;
+				if ( r2 < 1.0f ) {
+					float edge = 1.0f - r2;
+					val = expf( -r2 * 2.8f ) * ( edge * edge );
+				}
+				a = (int)( val * 255.0f + 0.5f );
+				if ( a < 0 ) a = 0;
+				else if ( a > 255 ) a = 255;
+				shd[cy][cx][0] = 0;
+				shd[cy][cx][1] = 0;
+				shd[cy][cx][2] = 0;
+				shd[cy][cx][3] = (byte)a;
+			}
+		}
+		tr.contactShadowImage = R_CreateImageOld( "*contactShadow", (byte *)shd, 64, 64, 0, 1, qfalse, qtrue, qtrue, 0, 1 );
+		tr.contactShadowImage->r_sequence = -1;
+	}
 }
 
 void R_BuildGammaTables( void ) {

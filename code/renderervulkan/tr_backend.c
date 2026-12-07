@@ -1295,6 +1295,8 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 
 	RB_ShadowFinish();
 
+	RB_DirectFx_RenderWorld3D();
+
 }
 
 void RB_RenderSpriteSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
@@ -1363,6 +1365,8 @@ void RB_RenderSpriteSurfList(drawSurf_t* drawSurfs, int numDrawSurfs) {
 
     RB_LoadModelViewMatrix( backEnd.viewParms.world.modelMatrix);
 	vkDepthRange(0.0, 1.0);
+
+	RB_DirectFx_RenderOverlay();
 }
 
 /* Retail only *enables* fog in RB_GLFogStageIteratorFunc @0x00034830, around one surface's own passes; R_SetupFrustum just sets the colour and the end distance.  Arming
