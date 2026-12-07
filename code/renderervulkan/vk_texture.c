@@ -55,6 +55,7 @@ typedef struct {
 	qboolean	clamp;
 	qboolean	mipmap;
 	qboolean	linear;
+	qboolean	noAniso;
 } vkSamplerSlot_t;
 
 static vkSamplerSlot_t	vk_samplers[VK_SAMPLER_SLOTS];
@@ -1886,7 +1887,7 @@ qboolean VK_Texture_ReadBlockView( VkImageView view, int x, int y, unsigned char
 	return VK_Texture_ReadBlock( handle, x, y, out, blockOut, blocked );
 }
 
-qboolean VK_Texture_Sampler( qboolean clamp, qboolean mipmap, qboolean linear, VkSampler *out )
+static qboolean VK_Texture_SamplerEx( qboolean clamp, qboolean mipmap, qboolean linear, qboolean noAniso, VkSampler *out )
 {
 	VkSamplerCreateInfo info;
 	int i;
@@ -1899,7 +1900,7 @@ qboolean VK_Texture_Sampler( qboolean clamp, qboolean mipmap, qboolean linear, V
 
 	for ( i = 0; i < vk_numSamplers; i++ ) {
 		if ( vk_samplers[i].clamp == clamp && vk_samplers[i].mipmap == mipmap
-			 && vk_samplers[i].linear == linear ) {
+			 && vk_samplers[i].linear == linear && vk_samplers[i].noAniso == noAniso ) {
 			*out = vk_samplers[i].sampler;
 			return qtrue;
 		}
@@ -1922,8 +1923,8 @@ qboolean VK_Texture_Sampler( qboolean clamp, qboolean mipmap, qboolean linear, V
 			s_vkTrilinear = ri.Cvar_Get( "r_vkTrilinear", "0", CVAR_ARCHIVE );
 			s_vkAniso = ri.Cvar_Get( "r_ext_max_anisotropy", "8", CVAR_ARCHIVE );
 		}
-		trilinear = ( mipmap && s_vkTrilinear && s_vkTrilinear->integer ) ? qtrue : qfalse;
-		if ( mipmap && linear && vk.hasAnisotropy && s_vkAniso && s_vkAniso->value > 1.0f ) {
+		trilinear = ( !noAniso && mipmap && s_vkTrilinear && s_vkTrilinear->integer ) ? qtrue : qfalse;
+		if ( !noAniso && mipmap && linear && vk.hasAnisotropy && s_vkAniso && s_vkAniso->value > 1.0f ) {
 			aniso = s_vkAniso->value;
 			if ( aniso > vk.maxAnisotropy ) {
 				aniso = vk.maxAnisotropy;
@@ -1952,11 +1953,22 @@ qboolean VK_Texture_Sampler( qboolean clamp, qboolean mipmap, qboolean linear, V
 	vk_samplers[vk_numSamplers].clamp = clamp;
 	vk_samplers[vk_numSamplers].mipmap = mipmap;
 	vk_samplers[vk_numSamplers].linear = linear;
+	vk_samplers[vk_numSamplers].noAniso = noAniso;
 
 	*out = vk_samplers[vk_numSamplers].sampler;
 	vk_numSamplers++;
 
 	return qtrue;
+}
+
+qboolean VK_Texture_Sampler( qboolean clamp, qboolean mipmap, qboolean linear, VkSampler *out )
+{
+	return VK_Texture_SamplerEx( clamp, mipmap, linear, qfalse, out );
+}
+
+qboolean VK_Texture_SamplerNoAniso( qboolean clamp, qboolean mipmap, qboolean linear, VkSampler *out )
+{
+	return VK_Texture_SamplerEx( clamp, mipmap, linear, qtrue, out );
 }
 
 int VK_Texture_BytesUsed( void )

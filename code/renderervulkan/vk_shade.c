@@ -1414,7 +1414,8 @@ static void VK_Shade_BindImage( image_t *image, int tmu )
 									|| nimg->wrapClampModeY != VK_TWRAP_REPEAT ) ? qtrue : qfalse;
 				qboolean nmip = ( nimg->numMipmaps && VK_Texture_MipLevels( (int)nimg->texnum ) > 1 ) ? qtrue : qfalse;
 				VkSampler nsam = VK_NULL_HANDLE;
-				VK_Texture_Sampler( nclamp, nmip, qtrue, &nsam );
+				/* Bilinear 1x-aniso sampler for _nh maps: avoids 8x TMU multiplier on VideoCore VII. */
+				VK_Texture_SamplerNoAniso( nclamp, nmip, qtrue, &nsam );
 				s_shade.normView = nv;
 				s_shade.normSampler = nsam;
 				s_shade.normTexNum = (int)nimg->texnum;

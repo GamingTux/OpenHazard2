@@ -3068,6 +3068,7 @@ void     VK_Texture_MakeMips( int handle );
 void     VK_Texture_Destroy( int handle );
 VkImageView VK_Texture_View( int handle );
 qboolean VK_Texture_Sampler( qboolean clamp, qboolean mipmap, qboolean linear, VkSampler *out );
+qboolean VK_Texture_SamplerNoAniso( qboolean clamp, qboolean mipmap, qboolean linear, VkSampler *out );
 void     VK_Texture_FramePurge( void );
 int      VK_Texture_Count( void );
 int      VK_Texture_BytesUsed( void );

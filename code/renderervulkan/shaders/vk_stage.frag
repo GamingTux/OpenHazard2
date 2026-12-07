@@ -31,20 +31,19 @@ void main()
 	mediump vec4 t0 = texture(u_Tex0, v_TexCoord0);
 	mediump vec4 c = t0 * v_Color;
 
-	/* Screen-space micro-relief (k_DirectFx == 1, 0 extra TMU fetches) OR
-	   real _nh normal+AO+height fetch (k_DirectFx == 3, 0 dFdx/dFdy), both
-	   evaluated in uniform control flow before any alpha-test discard. */
+	/* Screen-space micro-relief (k_DirectFx == 1, 0 extra TMU fetches) evaluated in
+	   uniform control flow before any alpha-test discard. For k_DirectFx == 3 (_nh maps
+	   only bind to opaque surfaces with k_AlphaTest == 0), u_NormalMap is fetched lazily
+	   after u_Tex1 to minimize live register pressure on VideoCore VII QPUs. */
 	mediump float fxTexRG = 0.0;
 	mediump float fxGx = 0.0;
 	mediump float fxGy = 0.0;
-	mediump vec4 fxNH = vec4(0.502, 0.502, 1.0, 0.502);
 	if (k_DirectFx == 1) {
 		fxTexRG = t0.r + t0.g;
 		fxGx = dFdx(fxTexRG);
 		fxGy = dFdy(fxTexRG);
 	} else if (k_DirectFx == 3) {
 		fxTexRG = t0.r + t0.g;
-		fxNH = texture(u_NormalMap, v_TexCoord0);
 	}
 
 #ifdef VKP_LIGHTMAP
@@ -93,16 +92,17 @@ void main()
 		c.rgb = c.rgb * relief + lightCol * specTerm;
 	} else if (k_DirectFx == 3) {
 		/* Zero-FBO Direct-FX + real _nh tangent-space normal & crevice micro-AO
-		   (zero dFdx/dFdy, specialized per-draw only when _nh map is bound). */
+		   (1x-aniso TMU fetch, deferred past u_Tex1 for minimal QPU register pressure). */
+		mediump vec3 fxNH = texture(u_NormalMap, v_TexCoord0).rgb;
 		mediump vec2 nxy = fxNH.rg * 2.0 - 1.0;
-		mediump float relief = clamp((1.0 + nxy.x * 0.42 - nxy.y * 0.58) * (0.62 + 0.42 * fxNH.b), 0.60, 1.28);
+		mediump float nLight = nxy.x * 0.42 - nxy.y * 0.58;
+		mediump float relief = clamp((1.0 + nLight) * (0.62 + 0.42 * fxNH.b), 0.60, 1.28);
 #ifdef VKP_LIGHTMAP
 		mediump vec3 lightCol = t1.rgb * v_Color.rgb;
 #else
 		mediump vec3 lightCol = v_Color.rgb;
 #endif
-		mediump float nhSpec = clamp((0.65 + nxy.x * 0.55 - nxy.y * 0.75) * fxNH.b, 0.20, 1.75);
-		mediump float specTerm = v_FxSpec * (0.25 + 0.375 * fxTexRG) * nhSpec;
+		mediump float specTerm = v_FxSpec * (0.25 + 0.375 * fxTexRG) * clamp((0.65 + nLight * 1.30) * fxNH.b, 0.20, 1.75);
 		c.rgb = c.rgb * relief + lightCol * specTerm;
 	} else if (k_DirectFx == 2) {
 		/* Additive glow / volumetric beams: gentle luminous boost without S-curve clipping. */
