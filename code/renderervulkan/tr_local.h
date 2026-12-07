@@ -1943,18 +1943,18 @@ typedef struct stageVars
 
 typedef struct shaderCommands_s 
 {
-	vkIndex_t	indexes[SHADER_MAX_INDEXES] Q_ALIGN(16);
-	vec4_t		xyz[SHADER_MAX_VERTEXES] Q_ALIGN(16);
-	vec4_t		normal[SHADER_MAX_VERTEXES] Q_ALIGN(16);
-	vec2_t		texCoords[SHADER_MAX_VERTEXES][2] Q_ALIGN(16);
-	color4ub_t	vertexColors[SHADER_MAX_VERTEXES] Q_ALIGN(16);
-	int			vertexDlightBits[SHADER_MAX_VERTEXES] Q_ALIGN(16);
+	Q_ALIGN(16) vkIndex_t	indexes[SHADER_MAX_INDEXES];
+	Q_ALIGN(16) vec4_t		xyz[SHADER_MAX_VERTEXES];
+	Q_ALIGN(16) vec4_t		normal[SHADER_MAX_VERTEXES];
+	Q_ALIGN(16) vec2_t		texCoords[SHADER_MAX_VERTEXES][2];
+	Q_ALIGN(16) color4ub_t	vertexColors[SHADER_MAX_VERTEXES];
+	Q_ALIGN(16) int			vertexDlightBits[SHADER_MAX_VERTEXES];
 
-	stageVars_t	svars Q_ALIGN(16);
+	Q_ALIGN(16) stageVars_t	svars;
 
-	color4ub_t	constantColor255[SHADER_MAX_VERTEXES] Q_ALIGN(16);
+	Q_ALIGN(16) color4ub_t	constantColor255[SHADER_MAX_VERTEXES];
 
-	float		fogDensities[SHADER_MAX_VERTEXES] Q_ALIGN(16);
+	Q_ALIGN(16) float		fogDensities[SHADER_MAX_VERTEXES];
 
 	shader_t	*shader;
 	float		shaderTime;

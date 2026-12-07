@@ -13,7 +13,6 @@ add_compile_options("$<$<COMPILE_LANGUAGE:C>:/W4>")
 
 # Release optimization & zero-RTTI C++ parity with GNU/Clang
 add_compile_options(
-    "$<$<CONFIG:Release>:/Ob3>"
     /fp:contract
     "$<$<COMPILE_LANGUAGE:CXX>:/GR->"
 )

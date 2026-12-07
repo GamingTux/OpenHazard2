@@ -40,6 +40,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #ifdef _MSC_VER
 #   include <io.h>
+#   include <direct.h>
 #else
 #   include <unistd.h>
 #endif
@@ -524,8 +525,13 @@ void FS_Remove_HomeData( const char *homePath ) {
 void FS_RemoveDir_HomeData( const char *homePath ) {
 	FS_CheckFilenameIsMutable( homePath, __func__ );
 
+#ifdef _WIN32
+	_rmdir( FS_BuildOSPath( fs_homedatapath->string,
+			fs_gamedir, homePath ) );
+#else
 	rmdir( FS_BuildOSPath( fs_homedatapath->string,
 			fs_gamedir, homePath ) );
+#endif
 }
 
 qboolean FS_FileInPathExists(const char *testpath)

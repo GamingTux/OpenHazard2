@@ -74,10 +74,10 @@ if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# Try to enable LTO by default
+# Try to enable LTO by default (skip MSVC where /GL triggers LNK2005 on _Avx2WmemEnabledWeakValue in VS 17.14)
 include(CheckIPOSupported)
 check_ipo_supported(RESULT IPO_SUPPORTED)
-if(IPO_SUPPORTED)
+if(IPO_SUPPORTED AND NOT MSVC)
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG FALSE)
 endif()
