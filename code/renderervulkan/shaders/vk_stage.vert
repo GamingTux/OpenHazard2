@@ -481,7 +481,7 @@ void main()
 #endif
 
 	float fxSpec = 0.0;
-	if (k_DirectFx == 1) {
+	if (k_DirectFx == 1 || k_DirectFx == 3) {
 		float nLen2 = dot(a_Normal, a_Normal);
 		vec3 fn = (nLen2 > 1e-6) ? (a_Normal * inversesqrt(nLen2)) : vec3(0.0, 0.0, 1.0);
 		vec3 vd = u_ViewOrigin - pos;

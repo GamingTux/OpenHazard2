@@ -88,6 +88,9 @@ VkFormat VK_Texture_FormatFor( int internalFormat, qboolean *supported )
 	case VK_TF_ASTC_4x4:
 		format = vk.hasASTC ? VK_FORMAT_ASTC_4x4_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
 		break;
+	case VK_TF_ASTC_6x6:
+		format = vk.hasASTC ? VK_FORMAT_ASTC_6x6_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
+		break;
 	case VK_TF_ETC2_RGBA8:
 		format = vk.hasETC2 ? VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK : VK_FORMAT_R8G8B8A8_UNORM;
 		break;
@@ -136,7 +139,7 @@ VkFormat VK_Texture_FormatFor( int internalFormat, qboolean *supported )
 			   fall back to RGBA8 due to an absent device feature. */
 			qboolean requestedBlock = ( internalFormat == VK_TF_DXT1 || internalFormat == VK_TF_DXT3
 										|| internalFormat == VK_TF_DXT5 || internalFormat == VK_TF_ASTC_4x4
-										|| internalFormat == VK_TF_ETC2_RGBA8 ) ? qtrue : qfalse;
+										|| internalFormat == VK_TF_ASTC_6x6 || internalFormat == VK_TF_ETC2_RGBA8 ) ? qtrue : qfalse;
 			*supported = ( requestedBlock && format == VK_FORMAT_R8G8B8A8_UNORM ) ? qfalse : qtrue;
 		}
 	} else if ( format != VK_FORMAT_R8G8B8A8_UNORM ) {
@@ -147,6 +150,11 @@ VkFormat VK_Texture_FormatFor( int internalFormat, qboolean *supported )
 	}
 
 	return format;
+}
+
+qboolean VK_Texture_HasASTC( void )
+{
+	return vk.hasASTC;
 }
 
 qboolean VK_Texture_Init( void )
@@ -492,6 +500,7 @@ static void VK_Texture_BlockShape( VkFormat format, int *bw, int *bh, int *block
 	case VK_FORMAT_BC3_UNORM_BLOCK:
 	case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
 	case VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK: *bw = 4; *bh = 4; *blockBytes = 16; break;
+	case VK_FORMAT_ASTC_6x6_UNORM_BLOCK:	*bw = 6; *bh = 6; *blockBytes = 16; break;
 	default:								*bw = 1; *bh = 1; *blockBytes = 4;  break;
 	}
 }
@@ -1559,6 +1568,7 @@ qboolean VK_Texture_ReadBlock( int handle, int x, int y, unsigned char out[4],
 		case VK_FORMAT_BC3_UNORM_BLOCK:
 		case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
 		case VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK: bw = 4; bh = 4; bytesPerTexel = 16; break;
+		case VK_FORMAT_ASTC_6x6_UNORM_BLOCK:	bw = 6; bh = 6; bytesPerTexel = 16; break;
 		default:								break;
 		}
 		if ( bw > 1 && blocked ) {

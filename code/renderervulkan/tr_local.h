@@ -1329,8 +1329,9 @@ typedef struct {
 	image_t					*fogImage;
 	image_t					*dlightImage;	
 	image_t					*flareImage;
-	image_t					*whiteImage;			
-	image_t					*identityLightImage;	
+	image_t					*whiteImage;
+	image_t					*flatNormalImage;
+	image_t					*identityLightImage;
 	image_t					*bloomHaloImage;
 	image_t					*beamGlowImage;
 	image_t					*vignetteImage;
@@ -1475,6 +1476,8 @@ extern cvar_t	*r_atmosphereIntensity;
 extern cvar_t	*r_vignette;
 extern cvar_t	*r_ext_multisample;
 extern cvar_t	*r_ext_alpha_to_coverage;
+extern cvar_t	*r_hdTextures;
+extern cvar_t	*r_normalMaps;
 
 int			R_WorldPointCluster( const vec3_t p );
 mnode_t		*R_WorldPointLeaf( const vec3_t p );
@@ -3041,6 +3044,7 @@ void VK_Image_RecordSourceCensus( int handle, unsigned stamp, const byte *pic,
 qboolean VK_Image_SourceCensus( int handle, unsigned stamp, vkSrcCensus_t *out );
 
 VkFormat VK_Texture_FormatFor( int internalFormat, qboolean *supported );
+qboolean VK_Texture_HasASTC( void );
 qboolean VK_Texture_ReadPixels( int handle, unsigned char *out, size_t outBytes );
 qboolean VK_Texture_Create( int width, int height, int mipLevels, VkFormat format, int *handleOut );
 qboolean VK_Texture_Upload( int handle, int mipLevel, int width, int height,
@@ -3088,6 +3092,7 @@ int      VK_Texture_BytesUsed( void );
    uploaded */
 #define VK_TF_ETC2_RGBA8		0x9278
 #define VK_TF_ASTC_4x4			0x93B0
+#define VK_TF_ASTC_6x6			0x93B4
 
 /* the wrap decisions an image carries in wrapClampModeX/Y: repeat unless the
    shader asked for a clamp */

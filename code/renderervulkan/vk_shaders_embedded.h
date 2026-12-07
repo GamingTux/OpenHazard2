@@ -1,4 +1,4 @@
-//vk-spirv-fingerprint fd913aaed41ff639a68d2a30a44f1c3eae2f59071fd53e9c62dc9373a13e2536
+//vk-spirv-fingerprint da8cda4f438e7b8a09d2d73fa2ac45d6ba4c92d385672ecc03de7a565ad08493
 /*===========================================================================
 This file is part of the port of Star Trek: Voyager -- Elite Force II, whose
 engine descends from id Tech 3 through OpenMoHAA.

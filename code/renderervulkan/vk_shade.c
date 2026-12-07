@@ -1094,6 +1094,10 @@ typedef struct {
 	VkSampler		texSampler[2];
 	VkSampler		waveSampler;
 	int				texBound[2];
+	VkImageView		normView;
+	VkSampler		normSampler;
+	int				normTexNum;
+	int				normBound;
 	/* the slot handle each view was resolved from.  A level load frees world
 	   images -- R_FreeImage destroys the view and zeroes the slot -- and the
 	   latch then names a view that is no longer the slot's own, so the handle
@@ -1342,6 +1346,12 @@ static void VK_Shade_BindImage( image_t *image, int tmu )
 		s_shade.texSampler[tmu] = VK_NULL_HANDLE;
 		s_shade.texImage[tmu] = image;
 		s_shade.texBound[tmu] = 0;
+		if ( tmu == 0 ) {
+			s_shade.normBound = 0;
+			s_shade.normView = VK_NULL_HANDLE;
+			s_shade.normSampler = VK_NULL_HANDLE;
+			s_shade.normTexNum = -1;
+		}
 		return;
 	}
 	/* texnum is unsigned: 0 is "no texture" at every other reader of it.  A
@@ -1354,6 +1364,12 @@ static void VK_Shade_BindImage( image_t *image, int tmu )
 		s_shade.texSampler[tmu] = VK_NULL_HANDLE;
 		s_shade.texImage[tmu] = image;
 		s_shade.texBound[tmu] = 0;
+		if ( tmu == 0 ) {
+			s_shade.normBound = 0;
+			s_shade.normView = VK_NULL_HANDLE;
+			s_shade.normSampler = VK_NULL_HANDLE;
+			s_shade.normTexNum = -1;
+		}
 		return;
 	}
 	view = VK_Texture_View( image->texnum );
@@ -1365,6 +1381,12 @@ static void VK_Shade_BindImage( image_t *image, int tmu )
 		s_shade.texView[tmu] = VK_NULL_HANDLE;
 		s_shade.texSampler[tmu] = VK_NULL_HANDLE;
 		s_shade.texBound[tmu] = 0;
+		if ( tmu == 0 ) {
+			s_shade.normBound = 0;
+			s_shade.normView = VK_NULL_HANDLE;
+			s_shade.normSampler = VK_NULL_HANDLE;
+			s_shade.normTexNum = -1;
+		}
 		return;
 	}
 	/* wrapClampModeX/Y hold the legacy wrap enum: REPEAT is 10497, not 0.
@@ -1383,6 +1405,34 @@ static void VK_Shade_BindImage( image_t *image, int tmu )
 	s_shade.texImage[tmu] = image;
 	s_shade.texBound[tmu] = 1;
 
+	if ( tmu == 0 ) {
+		image_t *nimg = image->normalImage;
+		if ( nimg && nimg->texnum > 0 ) {
+			VkImageView nv = VK_Texture_View( (int)nimg->texnum );
+			if ( nv != VK_NULL_HANDLE ) {
+				qboolean nclamp = ( nimg->wrapClampModeX != VK_TWRAP_REPEAT
+									|| nimg->wrapClampModeY != VK_TWRAP_REPEAT ) ? qtrue : qfalse;
+				qboolean nmip = ( nimg->numMipmaps && VK_Texture_MipLevels( (int)nimg->texnum ) > 1 ) ? qtrue : qfalse;
+				VkSampler nsam = VK_NULL_HANDLE;
+				VK_Texture_Sampler( nclamp, nmip, qtrue, &nsam );
+				s_shade.normView = nv;
+				s_shade.normSampler = nsam;
+				s_shade.normTexNum = (int)nimg->texnum;
+				s_shade.normBound = 1;
+			} else {
+				s_shade.normBound = 0;
+				s_shade.normView = VK_NULL_HANDLE;
+				s_shade.normSampler = VK_NULL_HANDLE;
+				s_shade.normTexNum = -1;
+			}
+		} else {
+			s_shade.normBound = 0;
+			s_shade.normView = VK_NULL_HANDLE;
+			s_shade.normSampler = VK_NULL_HANDLE;
+			s_shade.normTexNum = -1;
+		}
+	}
+
 }
 
 /* the latch names slots a registration recycles, and the walk is parked here */
@@ -1397,6 +1447,10 @@ void VK_Shade_RegistrationReset( void )
 		s_shade.texNum[tmu]    = -1;
 		s_shade.texImage[tmu]  = NULL;
 	}
+	s_shade.normBound = 0;
+	s_shade.normView = VK_NULL_HANDLE;
+	s_shade.normSampler = VK_NULL_HANDLE;
+	s_shade.normTexNum = -1;
 	s_shade.waveBound = qfalse;
 	s_shade.waveView  = VK_NULL_HANDLE;
 
@@ -2587,8 +2641,8 @@ static qboolean					uboSawCached;
 /* What a cached set was written for: it carries the frame slot's UBO too. */
 typedef struct {
 	int						slot;
-	VkImageView				view[3];
-	VkSampler				sampler[3];
+	VkImageView				view[4];
+	VkSampler				sampler[4];
 	/* A set is only a cache hit once every binding its layout declares has been
 	   written.  Without this flag a key of all zeros -- frame slot 0 and no
 	   texture bound, which a stage with an empty bundle produces -- matches the
@@ -2609,7 +2663,7 @@ static void						VK_Shade_DeferClear( void );
 
 qboolean VK_Shade_Descriptors_Init( void )
 {
-	VkDescriptorSetLayoutBinding bindings[4];
+	VkDescriptorSetLayoutBinding bindings[5];
 	VkDescriptorSetLayoutCreateInfo layoutInfo;
 	VkPipelineLayoutCreateInfo pipeInfo;
 	VkDescriptorSetLayout		setLayouts[1];
@@ -2625,7 +2679,7 @@ qboolean VK_Shade_Descriptors_Init( void )
 	bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
 	bindings[0].descriptorCount = 1;
 	bindings[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-	for ( i = 1; i < 4; i++ ) {
+	for ( i = 1; i < 5; i++ ) {
 		bindings[i].binding = i;
 		bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 		bindings[i].descriptorCount = 1;
@@ -2635,7 +2689,7 @@ qboolean VK_Shade_Descriptors_Init( void )
 
 	memset( &layoutInfo, 0, sizeof( layoutInfo ) );
 	layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-	layoutInfo.bindingCount = 4;
+	layoutInfo.bindingCount = 5;
 	layoutInfo.pBindings = bindings;
 	result = qvk.CreateDescriptorSetLayout( vk.device, &layoutInfo, NULL, &vk_shadeSetLayout );
 	if ( !VK_Guard_Result( VK_GSITE_DESCRIPTOR, result, "vkCreateDescriptorSetLayout(stage)" ) ) {
@@ -3165,7 +3219,7 @@ static uint64_t VK_Shade_PackSpec( const vkShadeSpecData_t *s )
 	uint64_t t0 = ( s->tcGen0 >= 0 && s->tcGen0 <= 14 ) ? (uint64_t)s->tcGen0 : 15u;
 	uint64_t t1 = ( s->tcGen1 >= 0 && s->tcGen1 <= 14 ) ? (uint64_t)s->tcGen1 : 15u;
 	uint64_t fa = ( s->forceAlpha == 0 ) ? 0u : ( s->forceAlpha > 0 ) ? 1u : 3u;
-	uint64_t df = ( s->directFx >= 0 && s->directFx <= 2 ) ? (uint64_t)s->directFx : 0u;
+	uint64_t df = ( s->directFx >= 0 && s->directFx <= 3 ) ? (uint64_t)s->directFx : 0u;
 
 	k |= ( at << 0 );
 	k |= ( cp << 3 );
@@ -3206,7 +3260,7 @@ static void VK_Shade_UnpackSpec( uint64_t k, vkShadeSpecData_t *s )
 	s->tcGen0     = ( t0 <= 14u ) ? (int32_t)t0 : -1;
 	s->tcGen1     = ( t1 <= 14u ) ? (int32_t)t1 : -1;
 	s->forceAlpha = ( fa == 0u ) ? 0 : ( fa == 1u ) ? 1 : -1;
-	s->directFx   = ( df <= 2u ) ? (int32_t)df : 0;
+	s->directFx   = ( df <= 3u ) ? (int32_t)df : 0;
 }
 
 static const unsigned char *VK_Shade_LiveUboBytes( int *validBytesOut )
@@ -3288,6 +3342,11 @@ static uint64_t VK_Shade_CurrentSpecKey( int family, unsigned defines, const cha
 		}
 		s.forceAlpha = ( VK_Shade_ReadUboFloat( buf, validBytes, VK_UBO_OFF_U_FORCEALPHA ) >= 0.0f ) ? 1 : 0;
 		s.directFx = VK_Shade_DirectFxMode( family, (unsigned)s_shade.stateBits, backEnd.in2D, shaderName );
+		if ( s.directFx == 1 && s_shade.normBound && s_shade.texBound[0]
+			 && ( !r_normalMaps || r_normalMaps->integer )
+			 && VK_Texture_View( s_shade.normTexNum ) == s_shade.normView ) {
+			s.directFx = 3;
+		}
 
 		if ( !tighten ) {
 			if ( defines & VKP_RGBAGEN ) {
@@ -3698,8 +3757,8 @@ static qboolean VK_Shade_DefaultImage( VkImageView *view, VkSampler *sampler )
    table, so re-allocating every set at every registration would spend it. */
 static qboolean VK_Shade_RewriteImages( int at )
 {
-	VkDescriptorImageInfo	images[3];
-	VkWriteDescriptorSet	writes[3];
+	VkDescriptorImageInfo	images[4];
+	VkWriteDescriptorSet	writes[4];
 	VkImageView				defView;
 	VkSampler				defSampler;
 	vkShadeSetKey_t			*key = &vk_shadeSetKeys[at];
@@ -3711,7 +3770,7 @@ static qboolean VK_Shade_RewriteImages( int at )
 
 	memset( images, 0, sizeof( images ) );
 	memset( writes, 0, sizeof( writes ) );
-	for ( i = 0; i < 3; i++ ) {
+	for ( i = 0; i < 4; i++ ) {
 		images[i].imageView = key->view[i] ? key->view[i] : defView;
 		images[i].sampler = key->view[i] ? key->sampler[i] : defSampler;
 		images[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -3722,7 +3781,7 @@ static qboolean VK_Shade_RewriteImages( int at )
 		writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 		writes[i].pImageInfo = &images[i];
 	}
-	qvk.UpdateDescriptorSets( vk.device, 3, writes, 0, NULL );
+	qvk.UpdateDescriptorSets( vk.device, 4, writes, 0, NULL );
 	if ( vkProf.enabled ) vkProf.setRewrites++;
 
 	key->gen = VK_Draw_TextureGen();
@@ -3733,23 +3792,23 @@ static qboolean VK_Shade_RewriteImages( int at )
    latch, because the latch is what the stage asked for and the set is what the
    draw samples. */
 static VkDescriptorSet	s_lastSet;
-static VkImageView		s_lastSetView[3];
+static VkImageView		s_lastSetView[4];
 static int				s_lastSetIndex = -1;
 static qboolean			s_lastSetRewrote;
 
 static VkDescriptorSet VK_Shade_Set( VkImageView v0, VkImageView v1, VkImageView wave,
-									 VkSampler waveSampler )
+									 VkSampler waveSampler, VkImageView vNorm, VkSampler normSampler )
 {
-	VkDescriptorImageInfo images[3];
+	VkDescriptorImageInfo images[4];
 	VkDescriptorBufferInfo buffer;
-	VkWriteDescriptorSet writes[4];
+	VkWriteDescriptorSet writes[5];
 	VkDescriptorSetAllocateInfo allocInfo;
 	VkDescriptorSet set;
 	VkImageView defView;
 	VkSampler defSampler;
 	VkResult result;
 	vkShadeSetKey_t key;
-	uintptr_t skey[7];
+	uintptr_t skey[9];
 	unsigned shash;
 	int frame = RB_FrameCount();
 	int i, found = -1, probe;
@@ -3757,17 +3816,18 @@ static VkDescriptorSet VK_Shade_Set( VkImageView v0, VkImageView v1, VkImageView
 	memset( &key, 0, sizeof( key ) );
 	key.slot = VK_Shade_CommandBufferSlot();
 	key.lastFrame = frame;
-	key.view[0] = v0;      key.view[1] = v1;      key.view[2] = wave;
+	key.view[0] = v0;      key.view[1] = v1;      key.view[2] = wave;      key.view[3] = vNorm;
 	key.sampler[0] = v0 ? s_shade.texSampler[0] : VK_NULL_HANDLE;
 	key.sampler[1] = v1 ? s_shade.texSampler[1] : VK_NULL_HANDLE;
 	key.sampler[2] = wave ? waveSampler : VK_NULL_HANDLE;
+	key.sampler[3] = vNorm ? normSampler : VK_NULL_HANDLE;
 
 	skey[0] = (uintptr_t)key.slot;
 	skey[1] = (uintptr_t)key.view[0];      skey[2] = (uintptr_t)key.view[1];
-	skey[3] = (uintptr_t)key.view[2];
-	skey[4] = (uintptr_t)key.sampler[0];   skey[5] = (uintptr_t)key.sampler[1];
-	skey[6] = (uintptr_t)key.sampler[2];
-	shash = VK_Shade_HashWords( skey, 7 ) & VK_SHADE_HASH_MASK;
+	skey[3] = (uintptr_t)key.view[2];      skey[4] = (uintptr_t)key.view[3];
+	skey[5] = (uintptr_t)key.sampler[0];   skey[6] = (uintptr_t)key.sampler[1];
+	skey[7] = (uintptr_t)key.sampler[2];   skey[8] = (uintptr_t)key.sampler[3];
+	shash = VK_Shade_HashWords( skey, 9 ) & VK_SHADE_HASH_MASK;
 
 	for ( probe = 0; probe < VK_SHADE_HASH_SIZE; probe++ ) {
 		int at = vk_shadeSetHash[( shash + probe ) & VK_SHADE_HASH_MASK];
@@ -3781,10 +3841,11 @@ static VkDescriptorSet VK_Shade_Set( VkImageView v0, VkImageView v1, VkImageView
 		}
 		if ( vk_shadeSetKeys[at].slot == key.slot
 			 && vk_shadeSetKeys[at].view[0] == key.view[0] && vk_shadeSetKeys[at].view[1] == key.view[1]
-			 && vk_shadeSetKeys[at].view[2] == key.view[2]
+			 && vk_shadeSetKeys[at].view[2] == key.view[2] && vk_shadeSetKeys[at].view[3] == key.view[3]
 			 && vk_shadeSetKeys[at].sampler[0] == key.sampler[0]
 			 && vk_shadeSetKeys[at].sampler[1] == key.sampler[1]
-			 && vk_shadeSetKeys[at].sampler[2] == key.sampler[2] ) {
+			 && vk_shadeSetKeys[at].sampler[2] == key.sampler[2]
+			 && vk_shadeSetKeys[at].sampler[3] == key.sampler[3] ) {
 			/* The key matching is not proof the set is still about live images:
 			   the same (view, sampler) tuple survives a registration only if the
 			   driver handed the identical handle back, and every image behind it
@@ -3805,6 +3866,7 @@ static VkDescriptorSet VK_Shade_Set( VkImageView v0, VkImageView v1, VkImageView
 			s_lastSetView[0] = key.view[0];
 			s_lastSetView[1] = key.view[1];
 			s_lastSetView[2] = key.view[2];
+			s_lastSetView[3] = key.view[3];
 			s_lastSetIndex = at;
 			s_lastSetRewrote = rebound;
 			return vk_shadeSets[at];
@@ -3860,9 +3922,12 @@ static VkDescriptorSet VK_Shade_Set( VkImageView v0, VkImageView v1, VkImageView
 	images[2].imageView = wave ? wave : defView;
 	images[2].sampler = wave ? waveSampler : defSampler;
 	images[2].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	images[3].imageView = vNorm ? vNorm : defView;
+	images[3].sampler = vNorm ? normSampler : defSampler;
+	images[3].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
 	memset( writes, 0, sizeof( writes ) );
-	for ( i = 0; i < 3; i++ ) {
+	for ( i = 0; i < 4; i++ ) {
 		writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 		writes[i].dstSet = set;
 		writes[i].dstBinding = i + 1;
@@ -3870,13 +3935,13 @@ static VkDescriptorSet VK_Shade_Set( VkImageView v0, VkImageView v1, VkImageView
 		writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 		writes[i].pImageInfo = &images[i];
 	}
-	writes[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-	writes[3].dstSet = set;
-	writes[3].dstBinding = 0;
-	writes[3].descriptorCount = 1;
-	writes[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-	writes[3].pBufferInfo = &buffer;
-	qvk.UpdateDescriptorSets( vk.device, 4, writes, 0, NULL );
+	writes[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	writes[4].dstSet = set;
+	writes[4].dstBinding = 0;
+	writes[4].descriptorCount = 1;
+	writes[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+	writes[4].pBufferInfo = &buffer;
+	qvk.UpdateDescriptorSets( vk.device, 5, writes, 0, NULL );
 
 	vk_shadeSets[found] = set;
 	vk_numShadeSets = found + 1;
@@ -3895,6 +3960,7 @@ static VkDescriptorSet VK_Shade_Set( VkImageView v0, VkImageView v1, VkImageView
 	s_lastSetView[0] = v0;
 	s_lastSetView[1] = v1;
 	s_lastSetView[2] = wave;
+	s_lastSetView[3] = vNorm;
 	s_lastSetIndex = found;
 	s_lastSetRewrote = qtrue;
 	return set;
@@ -4000,7 +4066,32 @@ qboolean VK_Shade_Bind( VkCommandBuffer cmd, const shader_t *shader )
 			wave = VK_NULL_HANDLE;
 		}
 	}
-	set = VK_Shade_Set( v0, v1, wave, waveSampler );
+	{
+		VkImageView vNorm = VK_NULL_HANDLE;
+		VkSampler normSampler = VK_NULL_HANDLE;
+
+		if ( s_shade.normBound && v0 != VK_NULL_HANDLE
+			 && ( !r_directFx || r_directFx->integer )
+			 && ( !r_normalMaps || r_normalMaps->integer ) ) {
+			VkImageView liveNorm = VK_Texture_View( s_shade.normTexNum );
+			if ( liveNorm != VK_NULL_HANDLE && liveNorm == s_shade.normView ) {
+				vNorm = liveNorm;
+				normSampler = s_shade.normSampler;
+			} else {
+				s_shade.normBound = 0;
+				s_shade.normView = VK_NULL_HANDLE;
+				s_shade.normSampler = VK_NULL_HANDLE;
+				s_shade.normTexNum = -1;
+			}
+		}
+		if ( vNorm == VK_NULL_HANDLE && tr.flatNormalImage && tr.flatNormalImage->texnum > 0 ) {
+			VkImageView flatView = VK_Texture_View( (int)tr.flatNormalImage->texnum );
+			if ( flatView != VK_NULL_HANDLE && VK_Texture_Sampler( qtrue, qfalse, qfalse, &normSampler ) ) {
+				vNorm = flatView;
+			}
+		}
+		set = VK_Shade_Set( v0, v1, wave, waveSampler, vNorm, normSampler );
+	}
 	if ( set == VK_NULL_HANDLE ) {
 		s_frameShadeDrops++;
 		return qfalse;

@@ -269,7 +269,7 @@ def splice(path):
     # 8-bit colour/lightmap data so mediump unlocks native FP16 TMU fetches on
     # VideoCore VII / TBDR GPUs while UVs stay full highp; u_WaveTable stays
     # highp R32F for exact trigonometric wave lookups.
-    for name, binding, prec in (("u_Tex0", 1, "mediump "), ("u_Tex1", 2, "mediump "), ("u_WaveTable", 3, "highp ")):
+    for name, binding, prec in (("u_Tex0", 1, "mediump "), ("u_Tex1", 2, "mediump "), ("u_WaveTable", 3, "highp "), ("u_NormalMap", 4, "mediump ")):
         text = re.sub(r"^\s*uniform\s+(?:(?:highp|mediump|lowp)\s+)?sampler2D\s+%s\s*;" % name,
                       "layout(set = 0, binding = %d) uniform %ssampler2D %s;" % (binding, prec, name),
                       text, flags=re.M)

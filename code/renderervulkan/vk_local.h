@@ -57,12 +57,13 @@ extern SDL_Window *SDL_window;
 #define SMP_FRAMES 2
 
 /* The shade descriptor set table, and the pool budget that has to carry it.
-   One set is three combined image samplers plus one dynamic uniform buffer, so
-   the pool the table allocates from has to declare 3 * VK_SHADE_SETS of the
-   first and VK_SHADE_SETS of the second -- vk_descriptor.c reads both here, so
-   the two numbers cannot drift apart again.  Sized from the live boot below. */
+   One set is four combined image samplers (u_Tex0, u_Tex1, u_WaveTable,
+   u_NormalMap) plus one dynamic uniform buffer, so the pool the table allocates
+   from has to declare 4 * VK_SHADE_SETS of the first and VK_SHADE_SETS of the
+   second -- vk_descriptor.c reads both here, so the two numbers cannot drift
+   apart again.  Sized from the live boot below. */
 #define VK_SHADE_SETS 4096
-#define VK_SHADE_SET_SAMPLERS_PER_SET 3
+#define VK_SHADE_SET_SAMPLERS_PER_SET 4
 #define VK_SHADE_SET_DYNAMIC_UBOS_PER_SET 1
 
 /* The 2D/first-light path's own descriptor set table, and the set total the

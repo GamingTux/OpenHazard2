@@ -39,6 +39,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "tr_local.h"
 #include "../renderercommon/tr_hd_dims.h"
+#include "../renderercommon/tr_ktx_astc.h"
 #include "tr_hwtex.h"
 
 /*
@@ -180,7 +181,7 @@ void R_ImageList_f( void ) {
 
 		texels += image->uploadWidth*image->uploadHeight;
 		ri.Printf (PRINT_ALL,  "%4i: %4i %4i  %s   %d   ",
-			i, image->uploadWidth, image->uploadHeight, yesno[image->numMipmaps], image->TMU );
+			i, image->uploadWidth, image->uploadHeight, yesno[image->numMipmaps ? 1 : 0], image->TMU );
 		switch ( image->internalFormat ) {
 		case 1:
 			ri.Printf( PRINT_ALL, "I    " );
@@ -198,13 +199,31 @@ void R_ImageList_f( void ) {
 			ri.Printf( PRINT_ALL, "RGBA8" );
 			break;
 		case VK_TF_RGB8:
-			ri.Printf( PRINT_ALL, "RGB8" );
+			ri.Printf( PRINT_ALL, "RGB8 " );
 			break;
 		case VK_TF_RGBA4:
 			ri.Printf( PRINT_ALL, "RGBA4" );
 			break;
 		case VK_TF_RGB5:
 			ri.Printf( PRINT_ALL, "RGB5 " );
+			break;
+		case VK_TF_DXT1:
+			ri.Printf( PRINT_ALL, "DXT1 " );
+			break;
+		case VK_TF_DXT3:
+			ri.Printf( PRINT_ALL, "DXT3 " );
+			break;
+		case VK_TF_DXT5:
+			ri.Printf( PRINT_ALL, "DXT5 " );
+			break;
+		case VK_TF_ASTC_4x4:
+			ri.Printf( PRINT_ALL, "ASTC4" );
+			break;
+		case VK_TF_ASTC_6x6:
+			ri.Printf( PRINT_ALL, "ASTC6" );
+			break;
+		case VK_TF_ETC2_RGBA8:
+			ri.Printf( PRINT_ALL, "ETC2 " );
 			break;
 		default:
 			ri.Printf( PRINT_ALL, "???? " );
@@ -1201,7 +1220,9 @@ static void UploadCompressed(
 	int iStartImage;
 	int size;
 	int blockSize;
+	int blockW, blockH;
 	int scaled_width, scaled_height;
+	qboolean isNativeASTC;
 
 	offset = data;
 	iStartImage = 0;
@@ -1215,9 +1236,15 @@ static void UploadCompressed(
 	*pUploadHeight = scaled_height;
 	*format = vkCompressMode;
 	blockSize = 16;
+	blockW = 4;
+	blockH = 4;
+	isNativeASTC = ( vkCompressMode == VK_TF_ASTC_4x4 || vkCompressMode == VK_TF_ASTC_6x6 ) ? qtrue : qfalse;
 
-	if (vkCompressMode == VK_TF_DXT1 || vkCompressMode == VK_TF_DXT1) {
+	if (vkCompressMode == VK_TF_DXT1) {
 		blockSize = 8;
+	} else if (vkCompressMode == VK_TF_ASTC_6x6) {
+		blockW = 6;
+		blockH = 6;
 	}
 
 	scaled_width = width;
@@ -1226,10 +1253,10 @@ static void UploadCompressed(
 	for (i = 0; i < iStartImage; i++) {
 		int w, h;
 
-		w = (scaled_width + 3) / 4;
-		h = (scaled_height + 3) / 4;
+		w = (scaled_width + blockW - 1) / blockW;
+		h = (scaled_height + blockH - 1) / blockH;
 		/* the source pointer moves for every level the chain stores, exactly as
-		   Upload32's compressed arm does; a sub-4 dim still occupies its block */
+		   Upload32's compressed arm does; a sub-block dim still occupies its block */
 		offset += blockSize * w * h;
 
 		scaled_width >>= 1;
@@ -1247,19 +1274,25 @@ static void UploadCompressed(
 		if (!scaled_width) scaled_width = 1;
 		if (!scaled_height) scaled_height = 1;
 
-		h = (scaled_height + 3) / 4;
-		w = (scaled_width + 3) / 4;
+		h = (scaled_height + blockH - 1) / blockH;
+		w = (scaled_width + blockW - 1) / blockW;
 		size = blockSize * w * h;
 
 		if (w > 1 && h > 1) {
 			*pBytesUsed += size;
+		} else if (isNativeASTC) {
+			*pBytesUsed += size;
 		}
 
-		/* A BC block is the device's native format, so the copy is the whole
+		/* A BC/ASTC block is the device's native format, so the copy is the whole
 		   upload; without it the device decodes at load. */
 		if ( s_vkUploadTex >= 0 ) {
 			VK_Texture_Upload( s_vkUploadTex, i - iStartImage, scaled_width, scaled_height,
 							   offset, (size_t)size );
+		}
+
+		if ( isNativeASTC && ( !numMipmaps || ( i + 1 ) >= iMipmapsAvailable ) ) {
+			break;
 		}
 
 		if (i < iMipmapsAvailable) {
@@ -1775,7 +1808,9 @@ image_t* R_CreateImageOld(
 		{
 			int reqFormat = VK_TF_RGBA8;
 
-			if ( vkCompressMode ) {
+			if ( vkCompressMode == VK_TF_ASTC_4x4 || vkCompressMode == VK_TF_ASTC_6x6 ) {
+				reqFormat = vkCompressMode;
+			} else if ( vkCompressMode ) {
 				if ( vkConfig.textureCompression != TC_NONE ) {
 					reqFormat = vkCompressMode;
 				} else if ( smp_texTranscode == SMP_TEXC_ASTC_4x4 ) {
@@ -1787,7 +1822,19 @@ image_t* R_CreateImageOld(
 			format = VK_Texture_FormatFor( reqFormat, &supported );
 		}
 
-		if ( vkCompressMode && supported ) {
+		if ( ( vkCompressMode == VK_TF_ASTC_4x4 || vkCompressMode == VK_TF_ASTC_6x6 ) && supported ) {
+			int startLvl = 0;
+			UploadCompressedDims( width, height, iMipmapsAvailable,
+								  picmip, &startLvl, &upW, &upH );
+			compressed = qtrue;
+			if ( numMipmaps && iMipmapsAvailable > 1 ) {
+				int availMips = iMipmapsAvailable - startLvl;
+				int maxMips = SMP_MipLevelCount( upW, upH );
+				mipLevels = ( availMips > 0 && availMips < maxMips ) ? availMips : maxMips;
+			} else {
+				mipLevels = 1;
+			}
+		} else if ( vkCompressMode && supported ) {
 			if ( vkConfig.textureCompression != TC_NONE ) {
 				UploadCompressedDims( width, height, iMipmapsAvailable,
 									  picmip, NULL, &upW, &upH );
@@ -1877,7 +1924,23 @@ image_t* R_CreateImageOld(
 
 
 	if (vkCompressMode) {
-		if (s_vkUploadDecoded) {
+		if ( (vkCompressMode == VK_TF_ASTC_4x4 || vkCompressMode == VK_TF_ASTC_6x6) && !s_vkUploadDecoded ) {
+			s_gles3PathKind = 1;
+			s_gles3PathFmt = vkCompressMode;
+			UploadCompressed(
+				(byte*)pic,
+				image->width,
+				image->height,
+				image->numMipmaps,
+				iMipmapsAvailable,
+				picmip,
+				vkCompressMode,
+				&image->internalFormat,
+				&image->uploadWidth,
+				&image->uploadHeight,
+				&image->bytesUsed
+			);
+		} else if (s_vkUploadDecoded) {
 			/* no device format for the source: the create made RGBA8, so the
 			   upload is the decoded chain, not the blocks */
 			s_gles3PathKind = 0;
@@ -2667,7 +2730,46 @@ static void LoadTGA ( const char *name, byte **pic, int *width, int *height)
 
 static void SMP_ImageMissProbe( const char* name, int msec );
 
-static void R_LoadImage(const char* name, byte** pic, int* width, int* height, qboolean* hasAlpha, int* vkCompressMode, int* numMipmaps, int* piMipmapsAvailable) {
+static qboolean s_loadingNormalMap = qfalse;
+
+static qboolean R_ShouldProbeNormalMap( const char *name )
+{
+	char norm[MAX_QPATH];
+	size_t i, len;
+
+	if ( !name || !name[0] || name[0] == '*' ) {
+		return qfalse;
+	}
+	Q_strncpyz( norm, name, sizeof( norm ) );
+	for ( i = 0; norm[i]; i++ ) {
+		if ( norm[i] == '\\' ) {
+			norm[i] = '/';
+		} else if ( norm[i] >= 'A' && norm[i] <= 'Z' ) {
+			norm[i] = (char)( norm[i] + ( 'a' - 'A' ) );
+		}
+	}
+	if ( !Q_strncmp( norm, "sysimg/", 7 )
+		 || !Q_strncmp( norm, "loc/", 4 )
+		 || !Q_strncmp( norm, "mapshots/", 9 )
+		 || !Q_strncmp( norm, "maps/", 5 )
+		 || !Q_strncmp( norm, "gfx/", 4 )
+		 || !Q_strncmp( norm, "models/sky/", 11 )
+		 || !Q_strncmp( norm, "textures/lcars/", 15 )
+		 || !Q_strncmp( norm, "textures/shaderfx/", 18 )
+		 || !Q_strncmp( norm, "textures/sprites/", 17 )
+		 || !Q_strncmp( norm, "textures/common/", 16 )
+		 || !Q_strncmp( norm, "textures/hud/", 13 ) ) {
+		return qfalse;
+	}
+	COM_StripExtension( norm, norm, sizeof( norm ) );
+	len = strlen( norm );
+	if ( len >= 3 && !strcmp( norm + len - 3, "_nh" ) ) {
+		return qfalse;
+	}
+	return qtrue;
+}
+
+static void R_LoadImageEx(const char* name, byte** pic, int* width, int* height, qboolean* hasAlpha, int* vkCompressMode, int* numMipmaps, int* piMipmapsAvailable, qboolean allowASTC, float outBloomRGB[3], qboolean *outHasBloom) {
 	size_t	len, i;
 	char	tempName[MAX_STRING_TOKENS + 1];
 	char	altname[MAX_QPATH];
@@ -2679,6 +2781,9 @@ static void R_LoadImage(const char* name, byte** pic, int* width, int* height, q
 	*width = 0;
 	*height = 0;
 	*piMipmapsAvailable = 0;
+	if (outHasBloom) {
+		*outHasBloom = qfalse;
+	}
 
 	if (!src) {
 		return;
@@ -2701,24 +2806,70 @@ static void R_LoadImage(const char* name, byte** pic, int* width, int* height, q
 
 	SMP_RLOAD_BEGIN( decode );
 
-	if (!Q_stricmp(altname + len - 4, ".tga")) {
-		altname[len - 3] = 'd';
-		altname[len - 2] = 'd';
-		altname[len - 1] = 's';
-		LoadDDS(altname, pic, width, height, hasAlpha, vkCompressMode, numMipmaps, piMipmapsAvailable);
-		if (*vkCompressMode == 0) {
-			*piMipmapsAvailable = 1;
+	/* OpenHazard2 HD Texture priority (when r_hdTextures is enabled):
+	   1. Native KTX1 Hardware-ASTC (.ktx) when GPU supports ASTC (Pi 5 VideoCore VII, ARM, Apple)
+	   2. Lossless HD PNG (.png) for desktop Vulkan GPUs or un-packed HD packs
+	   3. Retail .dds -> .tga -> .gst fallback */
+	if ( r_hdTextures && r_hdTextures->integer && Q_stricmp(altname + len - 4, ".gst") != 0 ) {
+		if ( allowASTC && VK_Texture_HasASTC() ) {
+			int ktxMips = 0;
+			int ktxFmt = 0;
+			if ( R_LoadKTX1_ASTC( altname, pic, width, height, &ktxFmt, &ktxMips, hasAlpha, outBloomRGB, outHasBloom ) ) {
+				*vkCompressMode = ktxFmt;
+				*piMipmapsAvailable = ktxMips;
+				if ( *numMipmaps && ktxMips > 1 ) {
+					*numMipmaps = ktxMips;
+				}
+			}
 		}
+		if ( !*pic ) {
+			char pngName[MAX_QPATH];
+			COM_StripExtension( altname, pngName, sizeof( pngName ) );
+			Q_strcat( pngName, sizeof( pngName ), ".png" );
+			if ( ri.FS_ReadFile( pngName, NULL ) > 0 ) {
+				R_LoadPNG( pngName, pic, width, height );
+				if ( *pic ) {
+					int numPx = (*width) * (*height);
+					int p;
+					*vkCompressMode = 0;
+					*piMipmapsAvailable = 1;
+					*hasAlpha = qfalse;
+					for ( p = 0; p < numPx; p++ ) {
+						if ( (*pic)[p * 4 + 3] < 255 ) {
+							*hasAlpha = qtrue;
+							break;
+						}
+					}
+				}
+			}
+		}
+	}
 
-		// retail's fallbacks after a failed .dds: FT2/FTX (not reproduced, see
-		if (!*pic) {
-			altname[len - 3] = 't';
-			altname[len - 2] = 'g';
-			altname[len - 1] = 'a';
-			LoadTGA(altname, pic, width, height);
+	if (!*pic) {
+		if (!Q_stricmp(altname + len - 4, ".tga")) {
+			altname[len - 3] = 'd';
+			altname[len - 2] = 'd';
+			altname[len - 1] = 's';
+			LoadDDS(altname, pic, width, height, hasAlpha, vkCompressMode, numMipmaps, piMipmapsAvailable);
+			if (*vkCompressMode == 0) {
+				*piMipmapsAvailable = 1;
+			}
+
+			// retail's fallbacks after a failed .dds: FT2/FTX (not reproduced, see
+			if (!*pic) {
+				altname[len - 3] = 't';
+				altname[len - 2] = 'g';
+				altname[len - 1] = 'a';
+				LoadTGA(altname, pic, width, height);
+			}
+		} else if (!Q_stricmp(altname + len - 4, ".dds")) {
+			LoadDDS(altname, pic, width, height, hasAlpha, vkCompressMode, numMipmaps, piMipmapsAvailable);
+			if (*vkCompressMode == 0) {
+				*piMipmapsAvailable = 1;
+			}
+		} else if (!Q_stricmp(altname + len - 4, ".gst")) {
+			LoadGHOST(altname, pic, width, height);
 		}
-	} else if (!Q_stricmp(altname + len - 4, ".gst")) {
-		LoadGHOST(altname, pic, width, height);
 	}
 
 	if (tr.registered && ri.UI_LoadResource)
@@ -2730,6 +2881,10 @@ static void R_LoadImage(const char* name, byte** pic, int* width, int* height, q
 	SMP_RLOAD_END( decode );
 }
 
+static void R_LoadImage(const char* name, byte** pic, int* width, int* height, qboolean* hasAlpha, int* vkCompressMode, int* numMipmaps, int* piMipmapsAvailable) {
+	R_LoadImageEx(name, pic, width, height, hasAlpha, vkCompressMode, numMipmaps, piMipmapsAvailable, qfalse, NULL, NULL);
+}
+
 image_t* R_FindImageFileOld(const char* name, qboolean mipmap, qboolean allowPicmip, qboolean force32bit, int textureMode) {
 	image_t	*image;
 	int		width, height;
@@ -2739,6 +2894,8 @@ image_t* R_FindImageFileOld(const char* name, qboolean mipmap, qboolean allowPic
 	int			vkCompressMode;
 	int			numMipmaps;
 	int			iMipmapsAvailable;
+	float		ktxBloomRGB[3] = { 0.0f, 0.0f, 0.0f };
+	qboolean	ktxHasBloom = qfalse;
 	long	hash;
 
 	if (!name) {
@@ -2766,6 +2923,9 @@ image_t* R_FindImageFileOld(const char* name, qboolean mipmap, qboolean allowPic
 			}
 			if (image->r_sequence != -1) {
 				image->r_sequence = r_sequencenumber;
+				if (image->normalImage && image->normalImage->r_sequence != -1) {
+					image->normalImage->r_sequence = r_sequencenumber;
+				}
 			}
 			return image;
 		}
@@ -2775,7 +2935,7 @@ image_t* R_FindImageFileOld(const char* name, qboolean mipmap, qboolean allowPic
 
 	numMipmaps = mipmap;
 	iMipmapsAvailable = 0;
-	R_LoadImage(name, &pic, &width, &height, &hasAlpha, &vkCompressMode, &numMipmaps, &iMipmapsAvailable);
+	R_LoadImageEx(name, &pic, &width, &height, &hasAlpha, &vkCompressMode, &numMipmaps, &iMipmapsAvailable, qtrue, ktxBloomRGB, &ktxHasBloom);
 	if (pic == NULL) {
 		SMP_RLOAD_END( findimg );
 		return NULL;
@@ -2794,12 +2954,53 @@ image_t* R_FindImageFileOld(const char* name, qboolean mipmap, qboolean allowPic
 		vkCompressMode,
 		textureMode);
 
+	if (image && !image->hasBloomColor && ktxHasBloom) {
+		image->bloomColor[0] = ktxBloomRGB[0];
+		image->bloomColor[1] = ktxBloomRGB[1];
+		image->bloomColor[2] = ktxBloomRGB[2];
+		image->hasBloomColor = qtrue;
+	}
+
     len = strlen(name);
     if (len > 4 && !strcmp(&name[len - 4], ".gst")) {
         R_SetGhostImage(name, image);
     }
 
 	ri.Free(pic);
+
+	/* Auto-discover optional companion _nh (Normal+AO+Height) map when HD textures are active */
+	if ( image && !s_loadingNormalMap && r_hdTextures && r_hdTextures->integer
+		 && R_ShouldProbeNormalMap( name ) ) {
+		char stem[MAX_QPATH], probe[MAX_QPATH];
+		size_t si;
+		const char *foundPath = NULL;
+
+		Q_strncpyz( stem, name, sizeof( stem ) );
+		for ( si = 0; stem[si]; si++ ) {
+			if ( stem[si] == '\\' ) {
+				stem[si] = '/';
+			}
+		}
+		COM_StripExtension( stem, stem, sizeof( stem ) );
+		if ( VK_Texture_HasASTC() ) {
+			Com_sprintf( probe, sizeof( probe ), "%s_nh.ktx", stem );
+			if ( ri.FS_ReadFile( probe, NULL ) > 0 ) {
+				foundPath = probe;
+			}
+		}
+		if ( !foundPath ) {
+			Com_sprintf( probe, sizeof( probe ), "%s_nh.png", stem );
+			if ( ri.FS_ReadFile( probe, NULL ) > 0 ) {
+				foundPath = probe;
+			}
+		}
+		if ( foundPath ) {
+			s_loadingNormalMap = qtrue;
+			image->normalImage = R_FindImageFileOld( foundPath, qtrue, allowPicmip, qfalse, textureMode );
+			s_loadingNormalMap = qfalse;
+		}
+	}
+
 	SMP_RLOAD_END( findimg );
 	SMP_ImageMissProbe( name, smp_ra_findimg ? SMP_RLoadNow() - smp_rlt_findimg : 0 );
 	return image;
@@ -3002,6 +3203,20 @@ void R_CreateBuiltinImages(void) {
 	Com_Memset( data, 255, sizeof( data ) );
 	tr.whiteImage = R_CreateImageOld("*white", (byte *)data, 8, 8, 0, 1, qfalse, qfalse, qfalse, qfalse, 2);
 	tr.whiteImage->r_sequence = -1;
+
+	/* Neutral 4x4 tangent-space _nh fallback: Nx=0 (128), Ny=0 (128), AO=1.0 (255), Height=0.5 (128) */
+	{
+		byte flatNorm[4 * 4 * 4];
+		int k;
+		for ( k = 0; k < 16; k++ ) {
+			flatNorm[k * 4 + 0] = 128;
+			flatNorm[k * 4 + 1] = 128;
+			flatNorm[k * 4 + 2] = 255;
+			flatNorm[k * 4 + 3] = 128;
+		}
+		tr.flatNormalImage = R_CreateImageOld( "*flatNormal", flatNorm, 4, 4, 0, 1, qfalse, qfalse, qfalse, 0, 2 );
+		tr.flatNormalImage->r_sequence = -1;
+	}
 
 	for (x=0 ; x<DEFAULT_SIZE ; x++) {
 		for (y=0 ; y<DEFAULT_SIZE ; y++) {
@@ -3293,7 +3508,7 @@ void	R_InitImages( void ) {
 	tr.numImages = 0;
 
 	smp_texCache = ri.Cvar_Get("smp_texCache", "1", 0);
-	smp_texCacheMaxMB = ri.Cvar_Get("smp_texCacheMaxMB", "96", 0);
+	smp_texCacheMaxMB = ri.Cvar_Get("smp_texCacheMaxMB", "256", 0);
 	{
 		int mb = smp_texCacheMaxMB->integer;
 

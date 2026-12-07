@@ -93,6 +93,7 @@ typedef struct image_s {
 	vec3_t		bloomColor;	/* dominant bright emissive tint for zero-FBO Direct-FX */
 	qboolean	hasBloomColor;
 	int			logicalWidth, logicalHeight;	/* pre-upscale dimensions for HD texture packs */
+	struct image_s	*normalImage;	/* optional companion _nh (Nx, Ny, AO, Height) map */
 } image_t;
 
 #define LIGHTMAP_2D         -4	

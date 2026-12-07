@@ -111,6 +111,7 @@ uniform int		u_TexEnv0;			/* 1 modulate, 2 add, 3 replace, 4 interpolate */
 uniform int		u_TexEnv1;
 uniform sampler2D	u_Tex0;
 uniform sampler2D	u_Tex1;
+uniform sampler2D	u_NormalMap;
 uniform vec4	u_Tex1Color;		/* gl2's u_Tex1Color equivalent (identity) */
 
 uniform int		u_FogNum;			/* tess.fogNum: 0 none, 1..N volume, 9999 global */

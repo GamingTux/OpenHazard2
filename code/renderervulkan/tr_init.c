@@ -110,6 +110,8 @@ cvar_t	*r_atmosphereIntensity;
 cvar_t	*r_vignette;
 cvar_t	*r_ext_multisample;
 cvar_t	*r_ext_alpha_to_coverage;
+cvar_t	*r_hdTextures;
+cvar_t	*r_normalMaps;
 
 #include "vk_firstlight.h"
 
@@ -295,6 +297,8 @@ void R_RegisterCvars( void )
 	r_vignette             = ri.Cvar_Get( "r_vignette", "0.12", CVAR_ARCHIVE );
 	r_ext_multisample      = ri.Cvar_Get( "r_ext_multisample", "4", CVAR_ARCHIVE | CVAR_LATCH );
 	r_ext_alpha_to_coverage = ri.Cvar_Get( "r_ext_alpha_to_coverage", "1", CVAR_ARCHIVE | CVAR_LATCH );
+	r_hdTextures           = ri.Cvar_Get( "r_hdTextures", "1", CVAR_ARCHIVE | CVAR_LATCH );
+	r_normalMaps           = ri.Cvar_Get( "r_normalMaps", "1", CVAR_ARCHIVE );
 	r_light_ambientFudge = ri.Cvar_Get("r_light_ambientFudge", "0.7", 0);
 	r_light_emphasize = ri.Cvar_Get("r_light_emphasize", "0", 0);
 	r_light_emphasizePercent = ri.Cvar_Get("r_light_emphasizePercent", "0", 0);
