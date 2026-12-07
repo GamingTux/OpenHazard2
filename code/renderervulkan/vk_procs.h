@@ -60,6 +60,7 @@ typedef struct vkProcs_s {
 	PFN_vkGetPhysicalDeviceQueueFamilyProperties	GetPhysicalDeviceQueueFamilyProperties;
 	PFN_vkGetPhysicalDeviceMemoryProperties		GetPhysicalDeviceMemoryProperties;
 	PFN_vkGetPhysicalDeviceFormatProperties		GetPhysicalDeviceFormatProperties;
+	PFN_vkGetPhysicalDeviceImageFormatProperties	GetPhysicalDeviceImageFormatProperties;
 	PFN_vkGetPhysicalDeviceSurfaceSupportKHR	GetPhysicalDeviceSurfaceSupportKHR;
 	PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR	GetPhysicalDeviceSurfaceCapabilitiesKHR;
 	PFN_vkGetPhysicalDeviceSurfaceFormatsKHR	GetPhysicalDeviceSurfaceFormatsKHR;
@@ -96,6 +97,7 @@ typedef struct vkProcs_s {
 	PFN_vkFreeCommandBuffers		FreeCommandBuffers;
 	PFN_vkCreateDescriptorPool		CreateDescriptorPool;
 	PFN_vkDestroyDescriptorPool		DestroyDescriptorPool;
+	PFN_vkResetDescriptorPool		ResetDescriptorPool;
 	PFN_vkCreateDescriptorSetLayout	CreateDescriptorSetLayout;
 	PFN_vkDestroyDescriptorSetLayout	DestroyDescriptorSetLayout;
 	PFN_vkCreateRenderPass			CreateRenderPass;

@@ -57,7 +57,10 @@ void main()
 #endif
 
 	int atest = (k_AlphaTest >= 0) ? k_AlphaTest : u_AlphaTest;
-	if (atest == 1) {
+	if (atest == 5) {
+		/* Hardware MSAA Alpha-to-Coverage: sharpen alpha edge in uniform control flow, no discard! */
+		c.a = clamp((c.a - 0.5) / max(fwidth(c.a), 1e-4) + 0.5, 0.0, 1.0);
+	} else if (atest == 1) {
 		if (!(c.a > 0.0)) discard;
 	} else if (atest == 2) {
 		if (!(c.a < 0.5)) discard;

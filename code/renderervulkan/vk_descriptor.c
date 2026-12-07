@@ -213,6 +213,18 @@ qboolean VK_Descriptor_Init( void )
 	return qtrue;
 }
 
+void VK_Descriptor_ResetPool( void )
+{
+	if ( vk.device == VK_NULL_HANDLE || vk.descriptorPool == VK_NULL_HANDLE ) {
+		return;
+	}
+	if ( qvk.ResetDescriptorPool ) {
+		qvk.ResetDescriptorPool( vk.device, vk.descriptorPool, 0 );
+	}
+	VK_Draw_ResetSets();
+	VK_Shade_ResetSets();
+}
+
 void VK_Descriptor_Shutdown( void )
 {
 	if ( vk.device == VK_NULL_HANDLE ) {

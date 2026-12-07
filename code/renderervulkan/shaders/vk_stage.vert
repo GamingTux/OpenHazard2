@@ -482,10 +482,13 @@ void main()
 
 	float fxSpec = 0.0;
 	if (k_DirectFx == 1) {
-		vec3 fn = normalize(a_Normal + vec3(0.0, 0.0, 1e-4));
-		vec3 viewDir = normalize(u_ViewOrigin - pos);
+		float nLen2 = dot(a_Normal, a_Normal);
+		vec3 fn = (nLen2 > 1e-6) ? (a_Normal * inversesqrt(nLen2)) : vec3(0.0, 0.0, 1.0);
+		vec3 vd = u_ViewOrigin - pos;
+		vec3 viewDir = vd * inversesqrt(max(dot(vd, vd), 1e-8));
 		float ndv = clamp(abs(dot(fn, viewDir)), 0.0, 1.0);
-		vec3 keyDir = normalize(viewDir + vec3(0.18, 0.12, 0.65));
+		vec3 kv = viewDir + vec3(0.18, 0.12, 0.65);
+		vec3 keyDir = kv * inversesqrt(max(dot(kv, kv), 1e-8));
 		float ndh = clamp(abs(dot(fn, keyDir)), 0.0, 1.0);
 		float s2 = ndh * ndh;
 		float s4 = s2 * s2;

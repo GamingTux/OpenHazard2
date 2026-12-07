@@ -555,7 +555,7 @@ void UI_FocusMenuIfExists(void)
         IN_MouseOn();
     }
 
-    if (view3d->IsActive()) {
+    if (view3d && view3d->IsActive()) {
         uWinMan.DeactivateCurrentControl();
     }
 
@@ -792,7 +792,10 @@ void showWeaponHud(const char *ammoType)
     }
 
     for (i = 0; i < 6; i++) {
-        if (!weaphud[i] || stricmp(ammoType, weaphudKeys[i])) {
+        if (!weaphud[i]) {
+            continue;
+        }
+        if (stricmp(ammoType, weaphudKeys[i])) {
             weaphud[i]->ForceHide();
         } else {
             weaphud[i]->ForceShow();
@@ -974,11 +977,13 @@ static void UI_Update_Impl(void)
        the first frame after it closes. */
     if (cls.no_menus && cls.state == CA_ACTIVE && !UI_MenuActive()) {
 
-        view3d->setShow(true);
-        frame = uWinMan.getFrame();
-        view3d->Display(frame, 1.0);
+        if (view3d) {
+            view3d->setShow(true);
+            frame = uWinMan.getFrame();
+            view3d->Display(frame, 1.0);
+        }
 
-        if (ui_hud && !view3d->LetterboxActive()) {
+        if (ui_hud && (!view3d || !view3d->LetterboxActive())) {
             weapHud = NULL;
             ammoIdx = cl.snap.ps.activeItems[ITEM_NAME_AMMO_LEFT];
             if (ammoIdx >= 0) {
@@ -1042,7 +1047,9 @@ static void UI_Update_Impl(void)
             lastScoreboardTime = -1;
         }
 
-        view3d->setShow(false);
+        if (view3d) {
+            view3d->setShow(false);
+        }
     } else if (server_loading) {
         if (server_loading_stage) {
             menuName = "sublevelLoading";
@@ -1053,7 +1060,9 @@ static void UI_Update_Impl(void)
         }
 
 
-        view3d->setShow(false);                           
+        if (view3d) {
+            view3d->setShow(false);                           
+        }
 
         if (cg_gametype->integer) {
             if (!in_scoreboardShown) {
@@ -1084,22 +1093,26 @@ static void UI_Update_Impl(void)
                 if (cls.state == CA_ACTIVE) {
                     lastScoreboardTime = -1;              
 
-                    if (!view3d->LetterboxActive()) {     
+                    if (view3d && !view3d->LetterboxActive()) {     
                         view3d->setShow(true);
                     }
                 } else {
                     UI_ClearBackground();                 
-                    view3d->setShow(false);
+                    if (view3d) {
+                        view3d->setShow(false);
+                    }
                 }
             } else if (cls.state == CA_DISCONNECTED && currentMenu) {
                 /* a front-end menu floats over the 3D view where the starfield and the ship live, and retail leaves it behind the menu: hiding the
                    view and filling black put a black rectangle behind every non-fullscreen menu.  Not hiding it is not enough either -- a fullscreen
                    menu hides it every frame, so a non-fullscreen menu has to ask for it back or it inherits that hidden state. */
-                if (!view3d->LetterboxActive()) {
+                if (view3d && !view3d->LetterboxActive()) {
                     view3d->setShow(true);
                 }
             } else {
-                view3d->setShow(false);
+                if (view3d) {
+                    view3d->setShow(false);
+                }
                 UI_ClearBackground();
 
             }
@@ -1109,7 +1122,7 @@ static void UI_Update_Impl(void)
 
 
 
-    if (!ui_hud || cls.state != CA_ACTIVE || view3d->LetterboxActive() || (currentMenu && currentMenu->isFullscreen())) {
+    if (!ui_hud || cls.state != CA_ACTIVE || (view3d && view3d->LetterboxActive()) || (currentMenu && currentMenu->isFullscreen())) {
         // statics that retail never writes, so the branch is live only while
         if (server_loading) {
             if (headhud && headhud->isVisible()) {
@@ -2114,23 +2127,45 @@ void UI_StopAll()
     S_StopAllSounds2(qtrue);
 }
 
-void UI_ShowDisconnectMessage(const char *msg)
+static void UI_SanitizeCommandArg(const char *in, char *out, size_t outSize)
 {
-    str dialogName;
-    str title;
+    size_t i = 0;
 
-    if (!strlen(msg)) {
+    if (!out || outSize == 0) {
         return;
     }
+
+    if (in) {
+        for (; in[i] && i + 1 < outSize; i++) {
+            char c = in[i];
+            if (c == '"' || c == ';' || c == '\r' || c == '\n') {
+                c = ' ';
+            }
+            out[i] = c;
+        }
+    }
+
+    out[i] = '\0';
+}
+
+void UI_ShowDisconnectMessage(const char *msg)
+{
+    str  dialogName;
+    str  title;
+    char safeMsg[512];
+
+    if (!msg || !msg[0]) {
+        return;
+    }
+
+    UI_SanitizeCommandArg(msg, safeMsg, sizeof(safeMsg));
 
     dialogName = "okdialog";                                          
     menuManager.ShowMenu(dialogName);
     UI_FocusMenuIfExists();
 
     title = "globalwidgetcommand OkDialogTitle title \"";             
-    if (msg) {
-        title += msg;
-    }
+    title += safeMsg;
     title += "\"\n";                                                  
 
     Cbuf_AddText(title.c_str());
@@ -2410,13 +2445,17 @@ void UI_UpdateCenterPrint(const char *s, float alpha)
     }
 
     if (cg_gametype && (cg_gametype->integer == 1 || cg_gametype->integer == 2)) {
-        Cbuf_ExecuteText(EXEC_NOW, va("globalwidgetcommand dm_console print \"%s\n\"\n", s));
+        char safeText[512];
+        UI_SanitizeCommandArg(s, safeText, sizeof(safeText));
+        Cbuf_ExecuteText(EXEC_NOW, va("globalwidgetcommand dm_console print \"%s\n\"\n", safeText));
     }
 }
 
 void UI_UpdateLocationPrint(int x, int y, const char *s, float alpha)
 {
-    view3d->UpdateLocationPrint(x, y, s, alpha);
+    if (view3d) {
+        view3d->UpdateLocationPrint(x, y, s, alpha);
+    }
 }
 
 void UI_CenterPrint_f(void)
@@ -2442,7 +2481,9 @@ void UI_CenterPrint_f(void)
     }
 
     if (cg_gametype && (cg_gametype->integer == 1 || cg_gametype->integer == 2)) {
-        Cbuf_ExecuteText(EXEC_NOW, va("globalwidgetcommand dm_console print \"%s\n\"\n", s));
+        char safeText[512];
+        UI_SanitizeCommandArg(s, safeText, sizeof(safeText));
+        Cbuf_ExecuteText(EXEC_NOW, va("globalwidgetcommand dm_console print \"%s\n\"\n", safeText));
     }
 }
 
@@ -2496,7 +2537,7 @@ void UI_ResetCvars(void)
 
 void UI_ShowMouse_f(void)
 {
-    if (view3d->IsActive()) {
+    if (view3d && view3d->IsActive()) {
         uWinMan.DeactivateCurrentControl();
     }
 
@@ -2505,7 +2546,7 @@ void UI_ShowMouse_f(void)
 
 void UI_HideMouse_f(void)
 {
-    if (!view3d->IsActive()) {
+    if (view3d && !view3d->IsActive()) {
         uWinMan.ActivateControl(view3d);
     }
 

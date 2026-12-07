@@ -1614,13 +1614,27 @@ static void R_ExtractBloomColor( image_t *image, const byte *pic, int width, int
 	}
 
 	if ( vkCompressMode ) {
-		int blockSize = ( vkCompressMode == VK_TF_DXT1 ) ? 8 : 16;
-		int colorOff  = ( vkCompressMode == VK_TF_DXT1 ) ? 0 : 8;
-		int bw = ( width + 3 ) / 4;
-		int bh = ( height + 3 ) / 4;
-		int numBlocks = bw * bh;
-		int stride = ( numBlocks > 512 ) ? ( numBlocks / 512 ) : 1;
-		int b;
+		int blockSize;
+		int colorOff;
+		int bw, bh, numBlocks, stride, b;
+
+		switch ( vkCompressMode ) {
+		case VK_TF_DXT1:
+			blockSize = 8;
+			colorOff  = 0;
+			break;
+		case VK_TF_DXT3:
+		case VK_TF_DXT5:
+			blockSize = 16;
+			colorOff  = 8;
+			break;
+		default:
+			return;
+		}
+		bw = ( width + 3 ) / 4;
+		bh = ( height + 3 ) / 4;
+		numBlocks = bw * bh;
+		stride = ( numBlocks > 512 ) ? ( numBlocks / 512 ) : 1;
 
 		for ( b = 0; b < numBlocks; b += stride ) {
 			const byte *blk = pic + b * blockSize + colorOff;
@@ -1644,13 +1658,18 @@ static void R_ExtractBloomColor( image_t *image, const byte *pic, int width, int
 
 		for ( p = 0; p < numPixels; p += stride ) {
 			const byte *px = pic + p * 4;
-			float r = px[0] * ( 1.0f / 255.0f );
-			float g = px[1] * ( 1.0f / 255.0f );
-			float bl = px[2] * ( 1.0f / 255.0f );
-			float luma = r * 0.299f + g * 0.587f + bl * 0.114f;
-			ar += r; ag += g; ab += bl; acnt += 1.0f;
+			float a = px[3] * ( 1.0f / 255.0f );
+			float r, g, bl, luma;
+			if ( px[3] < 24 ) {
+				continue;
+			}
+			r = px[0] * ( 1.0f / 255.0f );
+			g = px[1] * ( 1.0f / 255.0f );
+			bl = px[2] * ( 1.0f / 255.0f );
+			luma = r * 0.299f + g * 0.587f + bl * 0.114f;
+			ar += r * a; ag += g * a; ab += bl * a; acnt += a;
 			if ( luma >= 0.28f ) {
-				br += r; bg += g; bb += bl; bcnt += 1.0f;
+				br += r * a; bg += g * a; bb += bl * a; bcnt += a;
 			}
 		}
 	}
@@ -2292,6 +2311,11 @@ static void LoadDDS(const char* name, byte** pic, int* width, int* height, qbool
 		return;
 	}
 
+	if (ddsHeader.width <= 0 || ddsHeader.height <= 0 || ddsHeader.width > 16384 || ddsHeader.height > 16384) {
+		ri.FS_CloseFile(handle);
+		return;
+	}
+
 	minWidth = ddsHeader.width;
 	for (w = 1; w < ddsHeader.width; w *= 2) {}
 
@@ -2336,39 +2360,72 @@ static void LoadDDS(const char* name, byte** pic, int* width, int* height, qbool
 	{
 		int   dxt        = (*vkCompressMode == VK_TF_DXT1) ? 1
 		                 : (*vkCompressMode == VK_TF_DXT5) ? 5
-		                                                                         : 3;
+		                                                   : 3;
 		int   blockBytes = (dxt == 1) ? 8 : 16;
 		int   baseSize   = ((minWidth + 3) / 4) * ((minHeight + 3) / 4) * blockBytes;
+		int   payloadAvail = len - (int)(4 + sizeof(ddsHeader));
+
+		if (baseSize <= 0 || baseSize > payloadAvail) {
+			ri.FS_CloseFile(handle);
+			*width = 0;
+			*height = 0;
+			*piMipmapsAvailable = 0;
+			return;
+		}
 
 		if (vkConfig.textureCompression != TC_NONE ||
 			smp_texTranscode != SMP_TEXC_NONE) {
 			{
-				int	lw = minWidth, lh = minHeight, lvl, total = 0;
+				int	lw = minWidth, lh = minHeight, lvl, total = 0, validMips = 0;
 
-				for ( lvl = 0; lvl < numMips; lvl++ ) {
-					total += ((lw + 3) / 4) * ((lh + 3) / 4) * blockBytes;
+				for ( lvl = 0; lvl < numMips && lvl < 32; lvl++ ) {
+					int lvlBytes = ((lw + 3) / 4) * ((lh + 3) / 4) * blockBytes;
+					if ( total + lvlBytes > payloadAvail ) {
+						break;
+					}
+					total += lvlBytes;
+					validMips++;
 					if ( lw > 1 ) lw >>= 1;
 					if ( lh > 1 ) lh >>= 1;
 				}
-				if ( total < baseSize ) {
+				if ( validMips < 1 || total < baseSize ) {
 					total = baseSize;
+					validMips = 1;
 				}
 				size = total;
+				*piMipmapsAvailable = validMips;
+				if (*numMipmaps) {
+					*numMipmaps = validMips;
+				}
 			}
 
 			*pic = ri.Malloc(size);
-			ri.FS_Read(*pic, size, handle);
+			if (ri.FS_Read(*pic, size, handle) != size) {
+				ri.Free(*pic);
+				*pic = NULL;
+				*width = 0;
+				*height = 0;
+				*piMipmapsAvailable = 0;
+			}
 		} else {
 			byte *compressed = ri.Malloc(baseSize);
-			byte *rgba        = ri.Malloc(minWidth * minHeight * 4);
+			if (ri.FS_Read(compressed, baseSize, handle) != baseSize) {
+				ri.Free(compressed);
+				ri.FS_CloseFile(handle);
+				*width = 0;
+				*height = 0;
+				*piMipmapsAvailable = 0;
+				return;
+			}
+			{
+				byte *rgba = ri.Malloc(minWidth * minHeight * 4);
+				R_DecompressDXT(dxt, compressed, minWidth, minHeight, rgba);
+				ri.Free(compressed);
 
-			ri.FS_Read(compressed, baseSize, handle);
-			R_DecompressDXT(dxt, compressed, minWidth, minHeight, rgba);
-			ri.Free(compressed);
-
-			*pic                = rgba;
-			*vkCompressMode     = 0;
-			*piMipmapsAvailable = 0;
+				*pic                = rgba;
+				*vkCompressMode     = 0;
+				*piMipmapsAvailable = 0;
+			}
 		}
 	}
 

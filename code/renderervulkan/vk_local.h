@@ -69,7 +69,7 @@ extern SDL_Window *SDL_window;
    shared pool has to promise.  Two tables allocate from one pool -- vk_draw.c
    one combined image sampler a set, vk_shade.c three plus a dynamic uniform
    buffer -- so the pool's maxSets is their sum, read from here. */
-#define VK_DRAW_SET_SLOTS 256
+#define VK_DRAW_SET_SLOTS 512
 #define VK_SET_SLOTS_TOTAL ( VK_DRAW_SET_SLOTS + VK_SHADE_SETS )
 
 typedef struct vkPhysDevice_s {
@@ -188,6 +188,8 @@ typedef struct {
 	VkImageView depthView;
 	/* Zero-FBO TBDR hardware MSAA (transient on-chip color + depth resolved to swapchain) */
 	VkSampleCountFlagBits msaaSamples;
+	VkFormat targetFormat;
+	VkSampleCountFlagBits targetSamples;
 	VkImage msaaColorImage;
 	VkDeviceMemory msaaColorMemory;
 	VkImageView msaaColorView;
@@ -269,14 +271,20 @@ qboolean VK_Texture_Init( void );
 void VK_Texture_Shutdown( void );
 qboolean VK_Draw_Init( void );
 void VK_Draw_Shutdown( void );
+void VK_Draw_ResetSets( void );
+void VK_Draw_ResetPipelines( void );
 qboolean VK_Shade_Init( void );
 void VK_Shade_Shutdown( void );
 qboolean VK_Shade_Descriptors_Init( void );
 void VK_Shade_Descriptors_Shutdown( void );
+void VK_Shade_ResetSets( void );
+void VK_Shade_ResetPipelines( void );
+void VK_Descriptor_ResetPool( void );
 void VK_Descriptor_Shutdown( void );
 
 qboolean VK_Pipeline_Init( void );
 void VK_Pipeline_Shutdown( void );
+void VK_Pipeline_Rebuild( void );
 qboolean VK_Pipeline_DrawDemo( VkCommandBuffer cmd );
 
 void VK_Draw_BindRing( VkCommandBuffer cmd );
@@ -436,6 +444,8 @@ VkResult VK_Queue_Present( VkQueue queue, const VkPresentInfoKHR *present );
 /* the live swapchain's present mode, for the frame-stats row */
 const char *VK_Swapchain_PresentModeName( void );
 VkResult VK_Queue_WaitIdle( VkQueue queue );
+VkResult VK_Device_WaitIdle( void );
+void VK_Platform_GetDrawableSize( int *width, int *height );
 /* One pool per producer, one lock per pool: the pool is the unit of host
    synchronization (Vulkan 1.4 s6.2), so the lock is looked up from the pool
    handle, never from the queue.  owner 0 marks the walk's frame pool, which

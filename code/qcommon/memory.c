@@ -101,6 +101,29 @@ memconstant_t numberstring[] =
 
 static memblock_t mem_blocks[ TAG_NUM_TOTAL_TAGS ];
 
+/* Lightweight cross-platform spinlock protecting mem_blocks[] against concurrent
+   allocations/frees from the main thread, SMP render thread, and job workers. */
+#if defined(_MSC_VER)
+#  include <intrin.h>
+static volatile long z_memLock = 0;
+static void Z_Lock( void ) {
+	while ( _InterlockedExchange( &z_memLock, 1 ) != 0 ) {
+	}
+}
+static void Z_Unlock( void ) {
+	_InterlockedExchange( &z_memLock, 0 );
+}
+#else
+static volatile int z_memLock = 0;
+static void Z_Lock( void ) {
+	while ( __atomic_test_and_set( &z_memLock, __ATOMIC_ACQUIRE ) ) {
+	}
+}
+static void Z_Unlock( void ) {
+	__atomic_clear( &z_memLock, __ATOMIC_RELEASE );
+}
+#endif
+
 const char *Z_EmptyStringPointer( void )
 {
 	return ( const char * )emptystring.mem;
@@ -113,7 +136,13 @@ const char *Z_NumberStringPointer( int iNum )
 
 void Z_Free( void *ptr )
 {
-	memblock_t *block = ( memblock_t * )( ( byte * )ptr - sizeof( memblock_t ) );
+	memblock_t *block;
+
+	if ( !ptr ) {
+		return;
+	}
+
+	block = ( memblock_t * )( ( byte * )ptr - sizeof( memblock_t ) );
 
 	if( block->id == ZONEID_CONST ) {
 		return;
@@ -158,27 +187,49 @@ void Z_Free( void *ptr )
 	}
 #endif
 
+	Z_Lock();
+	block->id = 0;
 	block->next->prev = block->prev;
 	block->prev->next = block->next;
 	block->prev = block;
 	block->next = block;
+	Z_Unlock();
 
 	free( block );
 }
 
 void Z_FreeTags( int tag )
 {
+	memblock_t *head;
 	memblock_t *block;
 	memblock_t *next;
 
-	for( block = mem_blocks[ tag ].next; block != &mem_blocks[ tag ]; block = next )
-	{
-		next = block->next;
-		Z_Free( ( ( byte * )block + sizeof( memblock_t ) ) );
+	Z_Lock();
+	head = mem_blocks[ tag ].next;
+	if ( head == &mem_blocks[ tag ] ) {
+		Z_Unlock();
+		return;
 	}
-
+	mem_blocks[ tag ].prev->next = NULL;
 	mem_blocks[ tag ].prev = &mem_blocks[ tag ];
 	mem_blocks[ tag ].next = &mem_blocks[ tag ];
+	Z_Unlock();
+
+	for( block = head; block != NULL; block = next )
+	{
+		next = block->next;
+		if ( block->id == ZONEID ) {
+#ifndef _DEBUG
+			if( *( int * )( ( byte * )block + block->size - sizeof( int ) ) != ZONEID ) {
+				Com_Error( ERR_FATAL, "Z_FreeTags: memory block wrote past end" );
+			}
+#endif
+			block->id = 0;
+			block->prev = block;
+			block->next = block;
+			free( block );
+		}
+	}
 }
 
 #ifdef ZONE_DEBUG
@@ -216,10 +267,6 @@ void *Z_TagMalloc( int size, int tag ) {
 	}
 	block->id = ZONEID;
 	block->size = size;
-	block->next = &mem_blocks[ tag ];
-	block->prev = mem_blocks[ tag ].prev;
-	block->prev->next = block;
-	mem_blocks[ tag ].prev = block;
 
 #ifdef ZONE_DEBUG
 	block->d.label = label;
@@ -232,6 +279,13 @@ void *Z_TagMalloc( int size, int tag ) {
 	*( int * )( ( byte * )block + block->size - sizeof( int ) ) = ZONEID;
 #endif
 
+	Z_Lock();
+	block->next = &mem_blocks[ tag ];
+	block->prev = mem_blocks[ tag ].prev;
+	block->prev->next = block;
+	mem_blocks[ tag ].prev = block;
+	Z_Unlock();
+
 	return ( void * )( ( byte * )block + sizeof( memblock_t ) );
 }
 
@@ -240,15 +294,22 @@ void Z_CheckHeap( void )
 #ifndef _DEBUG
 	int k;
 	memblock_t *block;
+	qboolean corrupt = qfalse;
 
-	for( k = 0; k < TAG_NUM_TOTAL_TAGS; k++ )
+	Z_Lock();
+	for( k = 0; k < TAG_NUM_TOTAL_TAGS && !corrupt; k++ )
 	{
 		for( block = mem_blocks[ k ].next; block != &mem_blocks[ k ]; block = block->next )
 		{
 			if( *( int * )( ( byte * )block + block->size - 4 ) != ZONEID ) {
-				Com_Error( ERR_FATAL, "Z_CheckHeap: memory block wrote past end" );
+				corrupt = qtrue;
+				break;
 			}
 		}
+	}
+	Z_Unlock();
+	if ( corrupt ) {
+		Com_Error( ERR_FATAL, "Z_CheckHeap: memory block wrote past end" );
 	}
 #endif
 }

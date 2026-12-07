@@ -65,41 +65,9 @@ static const byte ef2_terrainFaces[64][2] = {
 	{  77,  76 }, {  92,  93 }, {  78,  79 }, {  95,  94 }, { 109, 108 }, { 124, 125 }, { 110, 111 }, { 127, 126 }
 };
 
-static cplane_t		ef2_boxPlanes[6];
-static cbrushside_t	ef2_boxSides[6];
-static cbrush_t		ef2_boxBrush;
-
-static cplane_t		ef2_triPlanes[6];
-static cbrushside_t	ef2_triSides[6];
-static cbrush_t		ef2_triBrush;
-
 void CM_Terrain_InitializeEF2( void ) {
-	int i;
-
-	VectorSet( ef2_boxPlanes[0].normal,  0,  0,  1 ); ef2_boxPlanes[0].type = 2; ef2_boxPlanes[0].signbits = 0;
-	VectorSet( ef2_boxPlanes[1].normal,  0,  0, -1 ); ef2_boxPlanes[1].type = 2; ef2_boxPlanes[1].signbits = 4;
-	VectorSet( ef2_boxPlanes[2].normal, -1,  0,  0 ); ef2_boxPlanes[2].type = 3; ef2_boxPlanes[2].signbits = 1;
-	VectorSet( ef2_boxPlanes[3].normal,  0, -1,  0 ); ef2_boxPlanes[3].type = 3; ef2_boxPlanes[3].signbits = 2;
-	VectorSet( ef2_boxPlanes[4].normal,  1,  0,  0 ); ef2_boxPlanes[4].type = 0; ef2_boxPlanes[4].signbits = 0;
-	VectorSet( ef2_boxPlanes[5].normal,  0,  1,  0 ); ef2_boxPlanes[5].type = 1; ef2_boxPlanes[5].signbits = 0;
-
-	for ( i = 0; i < 6; i++ ) {
-		ef2_boxSides[i].plane        = &ef2_boxPlanes[i];
-		ef2_boxSides[i].surfaceFlags = 0;
-		ef2_boxSides[i].shaderNum    = 0;
-
-		ef2_triSides[i].plane        = &ef2_triPlanes[i];
-		ef2_triSides[i].surfaceFlags = 0;
-		ef2_triSides[i].shaderNum    = 0;
-	}
-
-	Com_Memset( &ef2_boxBrush, 0, sizeof( ef2_boxBrush ) );
-	ef2_boxBrush.numsides = 6;
-	ef2_boxBrush.sides    = ef2_boxSides;
-
-	Com_Memset( &ef2_triBrush, 0, sizeof( ef2_triBrush ) );
-	ef2_triBrush.numsides = 5;
-	ef2_triBrush.sides    = ef2_triSides;
+	/* Per-call stack brushes are used during tracing so concurrent read-only
+	   render-thread traces never race with main-thread gameplay traces. */
 }
 
 static ID_INLINE qboolean CM_Terrain_FaceIsHole( const int holes[4], int face ) {
@@ -225,16 +193,22 @@ void CM_Terrain_BuildAABBTreeEF2( cTerrainEF2_t *t, int flip, const int holes[4]
 static void CM_Terrain_TraceThroughLeafTriangles( traceWork_t *tw, cTerrainEF2_t *t, int nodeNum,
 		const vec3_t mins, const vec3_t maxs ) {
 	ef2TerrainNode_t	*node = &t->nodes[nodeNum];
+	cplane_t			ef2_triPlanes[6];
+	cbrushside_t		ef2_triSides[6];
+	cbrush_t			ef2_triBrush;
 	int					h, i;
 
+	Com_Memset( &ef2_triBrush, 0, sizeof( ef2_triBrush ) );
 	VectorCopy( mins, ef2_triBrush.bounds[0] );
 	VectorCopy( maxs, ef2_triBrush.bounds[1] );
 	ef2_triBrush.numsides   = 5;
+	ef2_triBrush.sides      = ef2_triSides;
 	ef2_triBrush.checkcount = 0;
 	ef2_triBrush.contents   = t->contents;
 	ef2_triBrush.shaderNum  = t->shaderNum;
 
 	for ( i = 0; i < 6; i++ ) {
+		ef2_triSides[i].plane        = &ef2_triPlanes[i];
 		ef2_triSides[i].surfaceFlags = t->surfaceFlags;
 		ef2_triSides[i].shaderNum    = t->shaderNum;
 	}
@@ -372,27 +346,36 @@ static void CM_Terrain_TraceThroughTerrainAABB( traceWork_t *tw, cTerrainEF2_t *
 		}
 	}
 
-	VectorCopy( mins, ef2_boxBrush.bounds[0] );
-	VectorCopy( maxs, ef2_boxBrush.bounds[1] );
-	ef2_boxBrush.numsides   = 6;
-	ef2_boxBrush.checkcount = 0;
-	ef2_boxBrush.contents   = t->contents;
-	ef2_boxBrush.shaderNum  = t->shaderNum;
+	{
+		cplane_t		ef2_boxPlanes[6];
+		cbrushside_t	ef2_boxSides[6];
+		cbrush_t		ef2_boxBrush;
 
-	ef2_boxPlanes[0].dist =  maxs[2];
-	ef2_boxPlanes[1].dist = -mins[2];
-	ef2_boxPlanes[2].dist = -mins[0];
-	ef2_boxPlanes[3].dist = -mins[1];
-	ef2_boxPlanes[4].dist =  maxs[0];
-	ef2_boxPlanes[5].dist =  maxs[1];
+		VectorSet( ef2_boxPlanes[0].normal,  0,  0,  1 ); ef2_boxPlanes[0].type = 2; ef2_boxPlanes[0].signbits = 0; ef2_boxPlanes[0].dist =  maxs[2];
+		VectorSet( ef2_boxPlanes[1].normal,  0,  0, -1 ); ef2_boxPlanes[1].type = 2; ef2_boxPlanes[1].signbits = 4; ef2_boxPlanes[1].dist = -mins[2];
+		VectorSet( ef2_boxPlanes[2].normal, -1,  0,  0 ); ef2_boxPlanes[2].type = 3; ef2_boxPlanes[2].signbits = 1; ef2_boxPlanes[2].dist = -mins[0];
+		VectorSet( ef2_boxPlanes[3].normal,  0, -1,  0 ); ef2_boxPlanes[3].type = 3; ef2_boxPlanes[3].signbits = 2; ef2_boxPlanes[3].dist = -mins[1];
+		VectorSet( ef2_boxPlanes[4].normal,  1,  0,  0 ); ef2_boxPlanes[4].type = 0; ef2_boxPlanes[4].signbits = 0; ef2_boxPlanes[4].dist =  maxs[0];
+		VectorSet( ef2_boxPlanes[5].normal,  0,  1,  0 ); ef2_boxPlanes[5].type = 1; ef2_boxPlanes[5].signbits = 0; ef2_boxPlanes[5].dist =  maxs[1];
 
-	for ( i = 0; i < 6; i++ ) {
-		ef2_boxSides[i].surfaceFlags = t->surfaceFlags;
-		ef2_boxSides[i].shaderNum    = t->shaderNum;
+		Com_Memset( &ef2_boxBrush, 0, sizeof( ef2_boxBrush ) );
+		VectorCopy( mins, ef2_boxBrush.bounds[0] );
+		VectorCopy( maxs, ef2_boxBrush.bounds[1] );
+		ef2_boxBrush.numsides   = 6;
+		ef2_boxBrush.sides      = ef2_boxSides;
+		ef2_boxBrush.checkcount = 0;
+		ef2_boxBrush.contents   = t->contents;
+		ef2_boxBrush.shaderNum  = t->shaderNum;
+
+		for ( i = 0; i < 6; i++ ) {
+			ef2_boxSides[i].plane        = &ef2_boxPlanes[i];
+			ef2_boxSides[i].surfaceFlags = t->surfaceFlags;
+			ef2_boxSides[i].shaderNum    = t->shaderNum;
+		}
+
+		scratch = *tw;
+		CM_TraceThroughBrush( &scratch, &ef2_boxBrush );
 	}
-
-	scratch = *tw;
-	CM_TraceThroughBrush( &scratch, &ef2_boxBrush );
 	if ( scratch.trace.fraction == tw->trace.fraction && !scratch.trace.startsolid ) {
 		return;						
 	}

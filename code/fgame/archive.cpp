@@ -148,7 +148,7 @@ qboolean FileRead::Read( void *dest, size_t size )
 	assert( buffer );
 	assert( pos );
 	
-	if ( !dest )
+	if ( !dest || !buffer || !pos )
 	{
 		return false;
 	}
@@ -157,12 +157,7 @@ qboolean FileRead::Read( void *dest, size_t size )
 	{
 		return false;
 	}
-	if ( ( pos + size ) > ( buffer + length ) )
-	{
-		return false;
-	}
-
-	if ( ( pos + size ) > ( buffer + length ) )
+	if ( pos < buffer || pos > ( buffer + length ) || size > ( size_t )( ( buffer + length ) - pos ) )
 	{
 		return false;
 	}
@@ -208,7 +203,7 @@ void Archiver::FileError( const char *fmt, ... )
 	char		text[ 1024 ];
 	
 	va_start( argptr, fmt );
-	vsprintf( text, fmt, argptr );
+	Q_vsnprintf( text, sizeof( text ), fmt, argptr );
 	va_end( argptr );
 	
 	fileerror = true;
@@ -273,6 +268,11 @@ void Archiver::Close( void )
 		for( i = 1; i <= num; i++ )
 		{
 			fixup = fixupList.ObjectAt( i );
+			if ( fixup->index < 1 || fixup->index > classpointerList.NumObjects() )
+			{
+				delete fixup;
+				continue;
+			}
 			classptr = classpointerList.ObjectAt( fixup->index );
 
 			assert( !( ( classptr == NULL ) && ( fixup->index != ARCHIVE_NULL_POINTER ) ) );
@@ -396,6 +396,12 @@ qboolean Archiver::Read( const char *name, qboolean file_harderror )
 	gi.DPrintf( "%s\n", info.c_str() );
 	
 	ArchiveInteger( &num );
+	if ( fileerror || num < 0 || num > 1000000 )
+	{
+		readfile.Close();
+		FileError( "Invalid archive object count %d.", num );
+		return false;
+	}
 	classpointerList.Resize( num );
 	null = NULL;
 	for( i = 1; i <= num; i++ )
@@ -473,7 +479,11 @@ inline archsize_t Archiver::ReadSize( void )
 	s = 0;
 	if ( !fileerror )
 	{
-		readfile.Read( &s, sizeof( s ) );
+		if ( !readfile.Read( &s, sizeof( s ) ) )
+		{
+			FileError( "Unexpected end of archive reading size." );
+			return 0;
+		}
 	}
 
 	return s;
@@ -515,7 +525,11 @@ inline int Archiver::ReadType( void )
 	
 	if ( !fileerror )
 	{
-		readfile.Read( &t, sizeof( t ) );
+		if ( !readfile.Read( &t, sizeof( t ) ) )
+		{
+			FileError( "Unexpected end of archive reading type." );
+			return ARC_NULL;
+		}
 		
 		return t;
 	}
@@ -558,7 +572,10 @@ inline void Archiver::ArchiveData( int type, void *data, size_t size )
 		
 		if ( !fileerror && size )
 		{
-			readfile.Read( data, size );
+			if ( !readfile.Read( data, size ) )
+			{
+				FileError( "Unexpected end of archive reading %u bytes.", ( unsigned )size );
+			}
 		}
 	}
 	else

@@ -156,7 +156,7 @@ qboolean VK_PipelineCache_Open( void )
 {
 	VkPipelineCacheCreateInfo createInfo;
 	vkPcacheHeader_t header;
-	void *blob;
+	void *blob = NULL;
 	FILE *fh;
 	char path[1024];
 	const char *home;
@@ -245,8 +245,9 @@ qboolean VK_PipelineCache_Open( void )
 				vk.pipelineCacheBytes = header.dataSize;
 			} else if ( blob ) {
 				VK_Guard_Hit( VK_GSITE_ALLOC, "pipeline cache blob short read", VK_INCOMPLETE );
+				free( blob );
+				blob = NULL;
 			}
-			free( blob );
 		} else {
 			vk.pipelineCacheForeign = qtrue;
 		}
@@ -260,6 +261,11 @@ qboolean VK_PipelineCache_Open( void )
 	}
 
 	result = qvk.CreatePipelineCache( vk.device, &createInfo, NULL, &vk.pipelineCache );
+
+	if ( blob ) {
+		free( blob );
+		blob = NULL;
+	}
 
 	if ( createInfo.initialDataSize ) {
 		VK_PCache_MarkerClear( VK_PCACHE_LOAD_MARKER );

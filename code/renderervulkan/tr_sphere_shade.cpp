@@ -1251,22 +1251,34 @@ int R_GatherLightSources(const vec3_t vPos, vec3_t *pvLightPos, vec3_t *pvLightI
     }
 
     if (leaf) {
-        light_reference_count++;
+        const spherel_t *seenLights[256];
+        int              numSeen = 0;
 
         for (i = 0; i < leaf->numlights; i++) {
             spherel_t *pCurrLight = leaf->lights[i];
             float      fIntensity;
+            int        s;
+            qboolean   dup = qfalse;
 
-            if (!pCurrLight->leaf) {
+            if (!pCurrLight || !pCurrLight->leaf) {
                 continue;
             }
-            if (backEnd.refdef.areamask[pCurrLight->leaf->area >> 3] & (1 << (pCurrLight->leaf->area & 7))) {
+            if (pCurrLight->leaf->area >= 0 &&
+                (tr.refdef.areamask[pCurrLight->leaf->area >> 3] & (1 << (pCurrLight->leaf->area & 7)))) {
                 continue;
             }
-            if (pCurrLight->reference_count == light_reference_count) {
+            for (s = 0; s < numSeen; s++) {
+                if (seenLights[s] == pCurrLight) {
+                    dup = qtrue;
+                    break;
+                }
+            }
+            if (dup) {
                 continue;
             }
-            pCurrLight->reference_count = light_reference_count;
+            if (numSeen < (int)ARRAY_LEN(seenLights)) {
+                seenLights[numSeen++] = pCurrLight;
+            }
 
             fIntensity = R_SphereLightIntensityAt(pCurrLight, vPos, tr.refdef.lightGroupIntensity);
             if (fIntensity > 0.0f) {

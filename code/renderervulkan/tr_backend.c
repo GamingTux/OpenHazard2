@@ -788,6 +788,8 @@ void	R_AddDrawSurfCmd( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	/* the record's own list is the one the walk reads, so the refdef points at it */
 	cmd->refdef.drawSurfs = cmd->drawSurfs;
 	cmd->viewParms = tr.viewParms;
+	cmd->viewParms.skyRendered = tr.skyRendered;
+	cmd->viewParms.portalRendered = tr.portalRendered;
 
 	/* the record owns a copy of THIS view's slice while the refdef it carries
 	   counts the whole frame: a UI shader that never reaches the walk is either
@@ -868,7 +870,7 @@ void RB_BeginDrawingView (void) {
 	/* the colour is this view's choice, and rides on the pass's clear */
 	if ( !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) )
 	{
-		if ( !backEnd.viewParms.farplane_distance || tr.skyRendered || tr.portalRendered )
+		if ( !backEnd.viewParms.farplane_distance || backEnd.viewParms.skyRendered || backEnd.viewParms.portalRendered )
 		{
 			if ( r_fastsky->integer )
 			{
@@ -928,7 +930,7 @@ void RB_BeginDrawingView (void) {
 
 		if ( ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) == 0 )
 		{
-			if ( !backEnd.viewParms.farplane_distance || tr.skyRendered || tr.portalRendered )
+			if ( !backEnd.viewParms.farplane_distance || backEnd.viewParms.skyRendered || backEnd.viewParms.portalRendered )
 			{
 				if ( r_fastsky->integer )
 				{

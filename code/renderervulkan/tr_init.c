@@ -311,6 +311,19 @@ void R_RegisterCvars( void )
 	r_skyportal_origin = ri.Cvar_Get("r_skyportal_origin", "0 0 0", 0);
 	r_stipplelines = ri.Cvar_Get("r_stipplelines", "1", CVAR_ARCHIVE);
 	r_useglfog = ri.Cvar_Get("r_useglfog", "1", CVAR_ARCHIVE);
+
+	/* Pre-register all renderer cvars on the main thread so the SMP render thread
+	   never calls Cvar_Get concurrently with game/client cvar mutations. */
+	ri.Cvar_Get( "r_vkProf", "0", 0 );
+	ri.Cvar_Get( "r_vboStaticDevice", "-1", CVAR_LATCH );
+	ri.Cvar_Get( "r_vkTrilinear", "0", CVAR_ARCHIVE );
+	ri.Cvar_Get( "r_ext_max_anisotropy", "2", CVAR_ARCHIVE );
+	ri.Cvar_Get( "vk_2dStateElide", "1", 0 );
+	ri.Cvar_Get( "r_vkShadeWarm", "1", 0 );
+	ri.Cvar_Get( "r_vkShadeWarmBudget", "1500", 0 );
+	ri.Cvar_Get( "r_deferredClear", "0", 0 );
+	ri.Cvar_Get( "cm_noCurves", "0", 0 );
+	ri.Cvar_Get( "cm_playerCurveClip", "1", 0 );
 }
 
 static cvar_t *s_vkSafeMode;
@@ -570,6 +583,7 @@ void RE_Shutdown( qboolean destroyWindow )
 	R_Unregister();
 
 	R_ShutdownCommandBuffers();
+	JobPool_Shutdown();
 	VK_BringDown();
 	VKimp_Shutdown();
 
@@ -590,15 +604,13 @@ void RE_BeginRegistration( glconfig_t *glconfig )
 
 	R_IssuePendingRenderCommands();
 
-	/* The registration that follows frees and re-hands out every image and
-	   descriptor the in-flight frames are still reading.  GL got away with it by
-	   deferring the frees; retire the frames first. */
+	/* Quiesce in strict dependency order: park the walk thread FIRST so it cannot
+	   submit a new command buffer after VK_Frame_WaitIdle, then drain the GPU. */
+	VKimp_FrontEndWaitIdle();
 	VK_Frame_WaitIdle();
 
-	/* FrontEndSleep stops at a claimed frame and the fence wait at the GPU, so
-	   the free below races the walk unless the walk holds nothing (Vulkan 1.4
-	   s7.9: a resource in use by a pending submission must not be written). */
-	VKimp_FrontEndWaitIdle();
+	/* Reclaim all previous-map descriptor sets now that the GPU and walk thread are idle. */
+	VK_Descriptor_ResetPool();
 
 	/* Frees the surface pointers the static arena's residency keys on. */
 	RB_VboStaticForget();
@@ -701,6 +713,10 @@ static void RE_EndRegistration( void )
 
 	tr.registrating = qfalse;
 	R_IssuePendingRenderCommands();
+	if ( vk.smpActive && !VKimp_IsRenderThread() ) {
+		VKimp_FrontEndWaitIdle();
+	}
+	VK_Frame_WaitIdle();
 	R_FreeUnusedModels();
 	R_FreeUnusedImages();
 }

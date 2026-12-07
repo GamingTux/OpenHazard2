@@ -174,6 +174,7 @@ void VK_Procs_ResolveInstance( VkInstance instance )
 	VK_PROC( GetPhysicalDeviceQueueFamilyProperties, vkGetPhysicalDeviceQueueFamilyProperties );
 	VK_PROC( GetPhysicalDeviceMemoryProperties, vkGetPhysicalDeviceMemoryProperties );
 	VK_PROC( GetPhysicalDeviceFormatProperties, vkGetPhysicalDeviceFormatProperties );
+	VK_PROC( GetPhysicalDeviceImageFormatProperties, vkGetPhysicalDeviceImageFormatProperties );
 	VK_PROC( GetPhysicalDeviceSurfaceSupportKHR, vkGetPhysicalDeviceSurfaceSupportKHR );
 	VK_PROC( GetPhysicalDeviceSurfaceCapabilitiesKHR, vkGetPhysicalDeviceSurfaceCapabilitiesKHR );
 	VK_PROC( GetPhysicalDeviceSurfaceFormatsKHR, vkGetPhysicalDeviceSurfaceFormatsKHR );
@@ -229,6 +230,7 @@ void VK_Procs_ResolveDevice( VkDevice device )
 	VK_DPROC( FreeCommandBuffers, vkFreeCommandBuffers );
 	VK_DPROC( CreateDescriptorPool, vkCreateDescriptorPool );
 	VK_DPROC( DestroyDescriptorPool, vkDestroyDescriptorPool );
+	VK_DPROC( ResetDescriptorPool, vkResetDescriptorPool );
 	VK_DPROC( CreateDescriptorSetLayout, vkCreateDescriptorSetLayout );
 	VK_DPROC( DestroyDescriptorSetLayout, vkDestroyDescriptorSetLayout );
 	VK_DPROC( CreateRenderPass, vkCreateRenderPass );

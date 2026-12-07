@@ -703,10 +703,13 @@ void R_LoadContLightmaps( gamelump_t *l ) {
 
 void R_LoadBaseLightingVerts( gamelump_t *l ) {
     int			num;
+    int			slot;
     const byte	*in;
 
     s_worldData.baseLightingVerts = NULL;
-    s_worldData.baseLightingVertsWork = NULL;
+    for ( slot = 0; slot < SMP_FRAMES; slot++ ) {
+        s_worldData.baseLightingVertsWork[slot] = NULL;
+    }
 
     if ( !l->buffer || !l->length ) {
         return;
@@ -727,8 +730,11 @@ void R_LoadBaseLightingVerts( gamelump_t *l ) {
     in = l->buffer;
     RB_ColorShiftRun( in, s_worldData.baseLightingVerts, num, 3, 3, 0, 0, RB_SHIFT_MIN_CHUNK );
 
-    // retail never initialises this copy; R_CalcSurfLightVerts fills the range it uses
-    s_worldData.baseLightingVertsWork = ri.Hunk_Alloc( 3 * num, h_dontcare );
+    // Double-buffered per SMP frame slot so front-end lightgroup updates never race
+    // with the back-end render thread reading the previous frame's vertex colors.
+    for ( slot = 0; slot < SMP_FRAMES; slot++ ) {
+        s_worldData.baseLightingVertsWork[slot] = ri.Hunk_Alloc( 3 * num, h_dontcare );
+    }
 }
 
 void R_LoadContLightingVerts( gamelump_t *l ) {
@@ -782,6 +788,15 @@ void R_LoadBaseLightingSurfs( gamelump_t *l ) {
 
     s_worldData.numBaseLightingSurfs = count;
     s_worldData.baseLightingSurfs = ri.Hunk_Alloc( count * sizeof( baseLightingSurf_t ), h_dontcare );
+    {
+        int slot, k;
+        for ( slot = 0; slot < SMP_FRAMES; slot++ ) {
+            s_worldData.baseLightingVertFrame[slot] = ri.Hunk_Alloc( count * sizeof( int ), h_dontcare );
+            for ( k = 0; k < count; k++ ) {
+                s_worldData.baseLightingVertFrame[slot][k] = -1;
+            }
+        }
+    }
     out = s_worldData.baseLightingSurfs;
     in = l->buffer;
 
@@ -1730,17 +1745,33 @@ static float R_BloomClamp( float lo, float hi, float v ) {
 	return v;
 }
 
-int R_WorldPointCluster( const vec3_t p ) {
-	mnode_t *node = tr.world ? tr.world->nodes : s_worldData.nodes;
+static mnode_t *R_NodesPointLeaf( mnode_t *node, const vec3_t p ) {
 	if ( !node ) {
-		return -1;
+		return NULL;
 	}
 	while ( node->contents == CONTENTS_NODE ) {
 		const cplane_t *plane = node->plane;
 		float d = DotProduct( p, plane->normal ) - plane->dist;
 		node = ( d >= 0.0f ) ? node->children[0] : node->children[1];
 	}
-	return node->cluster;
+	return node;
+}
+
+mnode_t *R_WorldPointLeaf( const vec3_t p ) {
+	if ( !tr.world || !tr.world->nodes ) {
+		return NULL;
+	}
+	return R_NodesPointLeaf( tr.world->nodes, p );
+}
+
+int R_WorldPointCluster( const vec3_t p ) {
+	mnode_t *leaf = R_WorldPointLeaf( p );
+	return leaf ? leaf->cluster : -1;
+}
+
+static int R_BuildPointCluster( const vec3_t p ) {
+	mnode_t *leaf = R_NodesPointLeaf( s_worldData.nodes, p );
+	return leaf ? leaf->cluster : -1;
 }
 
 static const image_t *R_PickEmissiveStageImage( const shader_t *sh, qboolean *outHasAdditive ) {
@@ -1914,9 +1945,12 @@ static void R_BuildWorldBloomHalos( void ) {
 		}
 
 		VectorMA( center, 8.0f, normal, samplePos );
-		cluster = R_WorldPointCluster( samplePos );
+		cluster = R_BuildPointCluster( samplePos );
 		if ( cluster < 0 ) {
-			cluster = R_WorldPointCluster( center );
+			cluster = R_BuildPointCluster( center );
+		}
+		if ( cluster < 0 ) {
+			continue;
 		}
 
 		radius = R_BloomClamp( 20.0f, 54.0f, diag * 0.48f + 12.0f );
@@ -1944,7 +1978,7 @@ static void R_BuildWorldBloomHalos( void ) {
 				for ( step = 12.0f; step <= maxReach; step += 8.0f ) {
 					vec3_t probe;
 					VectorMA( samplePos, step, normal, probe );
-					if ( R_WorldPointCluster( probe ) < 0 ) {
+					if ( R_BuildPointCluster( probe ) < 0 ) {
 						break;
 					}
 					shaftLen = step;
@@ -1957,12 +1991,31 @@ static void R_BuildWorldBloomHalos( void ) {
 			for ( j = 0; j < count; j++ ) {
 				float d2 = DistanceSquared( tmp[j].origin, samplePos );
 				if ( d2 < 56.0f * 56.0f && DotProduct( tmp[j].normal, normal ) >= 0.30f ) {
-					VectorAdd( tmp[j].origin, samplePos, tmp[j].origin );
-					VectorScale( tmp[j].origin, 0.5f, tmp[j].origin );
+					vec3_t mergedOrg;
+					int mergedCluster;
+					VectorAdd( tmp[j].origin, samplePos, mergedOrg );
+					VectorScale( mergedOrg, 0.5f, mergedOrg );
+					mergedCluster = R_BuildPointCluster( mergedOrg );
+					if ( mergedCluster >= 0 ) {
+						VectorCopy( mergedOrg, tmp[j].origin );
+						tmp[j].cluster = mergedCluster;
+					}
 					tmp[j].radius = ( tmp[j].radius > radius ? tmp[j].radius : radius ) + 3.0f;
 					if ( tmp[j].radius > 62.0f ) tmp[j].radius = 62.0f;
 					if ( shaftLen > tmp[j].shaftLength ) {
 						tmp[j].shaftLength = shaftLen;
+					}
+					if ( tmp[j].shaftLength >= 30.0f ) {
+						float step, newLen = 0.0f;
+						for ( step = 12.0f; step <= tmp[j].shaftLength; step += 8.0f ) {
+							vec3_t probe;
+							VectorMA( tmp[j].origin, step, tmp[j].normal, probe );
+							if ( R_BuildPointCluster( probe ) < 0 ) {
+								break;
+							}
+							newLen = step;
+						}
+						tmp[j].shaftLength = ( newLen >= 30.0f ) ? newLen : 0.0f;
 					}
 					if ( intensity > tmp[j].intensity ) {
 						tmp[j].intensity = intensity;
@@ -2045,6 +2098,12 @@ void RE_LoadWorldMap( const char *name ) {
 
     map_length = length;
     map_version = header.version;
+
+    /* Park the SMP walk thread and drain the GPU before clearing s_worldData / tr.world. */
+    if ( vk.smpActive && !VKimp_IsRenderThread() ) {
+        VKimp_FrontEndWaitIdle();
+    }
+    VK_Frame_WaitIdle();
 
     tr.world = NULL;
 
@@ -2235,6 +2294,7 @@ void RE_PrintBSPFileSizes(void)
 void R_ClearWorld(void) {
     tr.world = NULL;
     tr.worldMapLoaded = qfalse;
+    RB_DirectFx_Reset();
 
     /* Every pointer here was in the arena just freed; RE_LoadWorldMap memsets
        it again, this closes the window between. */

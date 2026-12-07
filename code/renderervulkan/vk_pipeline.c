@@ -308,6 +308,15 @@ void VK_Pipeline_Shutdown( void )
 	vk_pipeline.vertex = VK_NULL_HANDLE;
 }
 
+void VK_Pipeline_Rebuild( void )
+{
+	if ( vk.device == VK_NULL_HANDLE ) {
+		return;
+	}
+	VK_Pipeline_Shutdown();
+	VK_Pipeline_Init();
+}
+
 qboolean VK_Pipeline_DrawDemo( VkCommandBuffer cmd )
 {
 	VkDeviceSize offset = 0;

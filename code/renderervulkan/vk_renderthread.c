@@ -85,19 +85,22 @@ qboolean VKimp_MainOwnsFrame( void )
 
 static int SDLCALL VKimp_RenderThreadWrapper( void *arg )
 {
-	vkRenderThreadActive = qtrue;
+	(void)arg;
+	SDL_LockMutex( vk_smpMutex );
 	vk_renderThreadId = SDL_ThreadID();
+	vkRenderThreadActive = qtrue;
+	SDL_CondBroadcast( vk_renderCompletedEvent );
+	SDL_UnlockMutex( vk_smpMutex );
 
 	vk_renderThreadFunction();
 
 	/* The walk function returning is a thread exit, and the front end is parked
 	   on the handoff it was about to make.  Naming it and dropping active is
 	   what lets that park release instead of running forever. */
-	vkRenderThreadActive = qfalse;
-
 	SDL_LockMutex( vk_smpMutex );
+	vkRenderThreadActive = qfalse;
 	vk_smpShutdown = -1;
-	SDL_CondSignal( vk_renderCompletedEvent );
+	SDL_CondBroadcast( vk_renderCompletedEvent );
 	SDL_UnlockMutex( vk_smpMutex );
 
 	return 0;
@@ -116,6 +119,7 @@ qboolean VKimp_SpawnRenderThread( void ( *function )( void ) )
 
 	vk_renderThreadFunction = function;
 	vk_smpShutdown = 0;
+	vkRenderThreadActive = qfalse;
 
 	vk_renderThread = SDL_CreateThread( VKimp_RenderThreadWrapper, "render thread", NULL );
 
@@ -124,7 +128,15 @@ qboolean VKimp_SpawnRenderThread( void ( *function )( void ) )
 		return qfalse;
 	}
 
-	return qtrue;
+	/* Wait until the render thread publishes its thread ID and marks itself active
+	   so the first R_IssueRenderCommands never races thread startup. */
+	SDL_LockMutex( vk_smpMutex );
+	while ( !vkRenderThreadActive && !vk_smpShutdown ) {
+		SDL_CondWait( vk_renderCompletedEvent, vk_smpMutex );
+	}
+	SDL_UnlockMutex( vk_smpMutex );
+
+	return vkRenderThreadActive ? qtrue : qfalse;
 }
 
 void *VKimp_RendererSleep( void )
@@ -187,14 +199,28 @@ void VKimp_FrontEndSleep( void )
 
 qboolean VKimp_RenderThreadAlive( void )
 {
-	return ( vk_renderThread && vkRenderThreadActive && !vk_smpShutdown ) ? qtrue : qfalse;
+	qboolean alive;
+
+	if ( !vk_smpMutex || !vk_renderThread ) {
+		return qfalse;
+	}
+	SDL_LockMutex( vk_smpMutex );
+	alive = ( vkRenderThreadActive && !vk_smpShutdown ) ? qtrue : qfalse;
+	SDL_UnlockMutex( vk_smpMutex );
+	return alive;
 }
 
 int VKimp_ParkMsec( void )
 {
-	int msec = vk_parkMsec;
+	int msec;
 
+	if ( !vk_smpMutex ) {
+		return 0;
+	}
+	SDL_LockMutex( vk_smpMutex );
+	msec = vk_parkMsec;
 	vk_parkMsec = 0;
+	SDL_UnlockMutex( vk_smpMutex );
 
 	return msec;
 }
@@ -217,7 +243,15 @@ void VKimp_WalkEnd( int slot )
 
 qboolean VKimp_SlotBusy( int slot )
 {
-	return ( vk_walkingSlot == slot ) ? qtrue : qfalse;
+	qboolean busy;
+
+	if ( !vk_smpMutex ) {
+		return qfalse;
+	}
+	SDL_LockMutex( vk_smpMutex );
+	busy = ( vk_walkingSlot == slot ) ? qtrue : qfalse;
+	SDL_UnlockMutex( vk_smpMutex );
+	return busy;
 }
 
 void VKimp_FrontEndWaitSlot( int slot )
@@ -620,6 +654,17 @@ VkResult VK_Queue_WaitIdle( VkQueue queue )
 
 	SDL_LockMutex( VK_Queue_Mutex() );
 	result = qvk.QueueWaitIdle( queue );
+	SDL_UnlockMutex( VK_Queue_Mutex() );
+
+	return result;
+}
+
+VkResult VK_Device_WaitIdle( void )
+{
+	VkResult result;
+
+	SDL_LockMutex( VK_Queue_Mutex() );
+	result = qvk.DeviceWaitIdle( vk.device );
 	SDL_UnlockMutex( VK_Queue_Mutex() );
 
 	return result;

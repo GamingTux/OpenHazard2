@@ -395,11 +395,15 @@ static void SV_ConSay_f(void) {
 	p = Cmd_Args();
 
 	if ( *p == '"' ) {
+		size_t plen;
 		p++;
-		p[strlen(p)-1] = 0;
+		plen = strlen(p);
+		if ( plen > 0 ) {
+			p[plen - 1] = 0;
+		}
 	}
 
-	strcat(text, p);
+	Q_strcat(text, sizeof(text), p);
 
 	Com_Printf("%s\n", text);
 	SV_SendServerCommand(NULL, "print \"" HUD_MESSAGE_CHAT_WHITE "%s\n\"", text);
@@ -998,6 +1002,7 @@ void SV_Loadgame_f( void )
 	Com_Printf( "Loading game...%s\n", name );
 	if ( strstr( name, ".." ) || strstr( name, "/" ) || strstr( name, "\\" ) ) {
 		Com_WPrintf( "Bad savedir.\n" );
+		return;
 	}
 
 	if ( !ge ) {
@@ -1044,6 +1049,7 @@ void SV_Loadbrokengame_f( void )
 	Com_Printf( "Loading broken game...%s\n", name );
 	if ( strstr( name, ".." ) || strstr( name, "/" ) || strstr( name, "\\" ) ) {
 		Com_WPrintf( "Bad savedir.\n" );
+		return;
 	}
 
 	Q_strncpyz( svs.gameName, name, sizeof( svs.gameName ) );
@@ -1068,13 +1074,19 @@ void SV_SavegameFilename(const char *name, char *fileName, int length)
 
 	// scheme looked for ent-training10000.ssv, a file retail never writes.
 	for (num = 0; num < 10000; num++) {
-		Com_sprintf(fileName, length, "%s", name);
+		if (num == 0) {
+			Com_sprintf(fileName, length, "%s", name);
+		} else {
+			Com_sprintf(fileName, length, "%s%04d", name, num);
+		}
 		fname = Com_GetArchiveFileName(fileName, fileName, "ssv", qfalse);
 		len   = FS_ReadFileEx(fname, NULL, qtrue);
 		if (len <= 0) {
 			break;
 		}
 	}
+#else
+	Q_strncpyz(fileName, name ? name : "", length);
 #endif
 }
 

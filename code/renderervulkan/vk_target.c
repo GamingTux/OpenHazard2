@@ -117,6 +117,34 @@ static VkSampleCountFlagBits VK_Target_PickSamples( void )
 	avail = vk.deviceProps.limits.framebufferColorSampleCounts
 			& vk.deviceProps.limits.framebufferDepthSampleCounts;
 
+	if ( vk.depthFormat != VK_FORMAT_UNDEFINED && VK_Target_HasStencil( vk.depthFormat ) ) {
+		avail &= vk.deviceProps.limits.framebufferStencilSampleCounts;
+	}
+
+	if ( qvk.GetPhysicalDeviceImageFormatProperties && vk.physicalDevice != VK_NULL_HANDLE ) {
+		VkImageFormatProperties fmtProps;
+		if ( vk.swapchainFormat != VK_FORMAT_UNDEFINED ) {
+			memset( &fmtProps, 0, sizeof( fmtProps ) );
+			if ( qvk.GetPhysicalDeviceImageFormatProperties(
+					vk.physicalDevice, vk.swapchainFormat, VK_IMAGE_TYPE_2D,
+					VK_IMAGE_TILING_OPTIMAL,
+					VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+					0, &fmtProps ) == VK_SUCCESS ) {
+				avail &= fmtProps.sampleCounts;
+			}
+		}
+		if ( vk.depthFormat != VK_FORMAT_UNDEFINED ) {
+			memset( &fmtProps, 0, sizeof( fmtProps ) );
+			if ( qvk.GetPhysicalDeviceImageFormatProperties(
+					vk.physicalDevice, vk.depthFormat, VK_IMAGE_TYPE_2D,
+					VK_IMAGE_TILING_OPTIMAL,
+					VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+					0, &fmtProps ) == VK_SUCCESS ) {
+				avail &= fmtProps.sampleCounts;
+			}
+		}
+	}
+
 	if ( req >= 8 && ( avail & VK_SAMPLE_COUNT_8_BIT ) ) return VK_SAMPLE_COUNT_8_BIT;
 	if ( req >= 4 && ( avail & VK_SAMPLE_COUNT_4_BIT ) ) return VK_SAMPLE_COUNT_4_BIT;
 	if ( req >= 2 && ( avail & VK_SAMPLE_COUNT_2_BIT ) ) return VK_SAMPLE_COUNT_2_BIT;
@@ -204,11 +232,16 @@ VkRenderPass VK_Target_MakePass( VkFormat colourFormat, VkImageLayout finalLayou
 	dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
 	dependencies[0].dstSubpass = 0;
 	dependencies[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+								   | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
 								   | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-	dependencies[0].srcAccessMask = 0;
+	dependencies[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+									| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 	dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
-								   | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-	dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+								   | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+								   | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+	dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT
+									| VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+									| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
 									| VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
 	dependencies[1].srcSubpass = 0;
@@ -462,6 +495,8 @@ qboolean VK_Target_Init( void )
 		}
 	}
 
+	vk.targetFormat = vk.swapchainFormat;
+	vk.targetSamples = vk.msaaSamples;
 	vk.targetReady = qtrue;
 	ri.Printf( PRINT_ALL, "OpenHazard2 Vulkan target: %ux%u (%ux zero-FBO MSAA)\n",
 			   vk.swapchainExtent.width, vk.swapchainExtent.height,
@@ -506,6 +541,9 @@ void VK_Target_Shutdown( void )
 
 qboolean VK_Target_Recreate( void )
 {
+	VkFormat oldFormat = vk.targetFormat;
+	VkSampleCountFlagBits oldSamples = vk.targetSamples;
+
 	VK_Target_FramebuffersDestroy();
 	VK_Target_MsaaColorDestroy();
 
@@ -536,6 +574,12 @@ qboolean VK_Target_Recreate( void )
 		   owes the pair */
 		vk.swapchainRebuildDue = qtrue;
 		return qfalse;
+	}
+
+	if ( oldFormat != vk.swapchainFormat || oldSamples != vk.msaaSamples ) {
+		VK_Shade_ResetPipelines();
+		VK_Draw_ResetPipelines();
+		VK_Pipeline_Rebuild();
 	}
 
 	return qtrue;

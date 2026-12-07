@@ -952,6 +952,10 @@ void R_UploadScratchRGBA( int cols, int rows, const byte *rgba )
 	}
 
 	if ( image->texnum ) {
+		if ( vk.smpActive && !VKimp_IsRenderThread() ) {
+			VKimp_FrontEndWaitIdle();
+		}
+		VK_Frame_WaitIdle();
 		VK_Image_SlotTenant_Set( image->texnum, NULL );
 		VK_Texture_Destroy( (int)image->texnum );
 		image->texnum = 0;

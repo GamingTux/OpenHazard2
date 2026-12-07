@@ -248,20 +248,24 @@ static unsigned VK_Draw_PipelineHash( const vkPipelineKey_t *key )
 	return h & ( VK_DRAW_PIPELINE_HASH - 1u );
 }
 
-static unsigned VK_Draw_SetHash( VkImageView view, VkSampler sampler )
+static unsigned VK_Draw_SetHash( int slot, VkImageView view, VkSampler sampler )
 {
 	uint64_t	h = (uint64_t)(uintptr_t)view * 0x9E3779B97F4A7C15ULL;
 
 	h ^= (uint64_t)(uintptr_t)sampler + 0x9E3779B97F4A7C15ULL + ( h << 6 ) + ( h >> 2 );
+	h ^= (uint64_t)(unsigned)slot * 0xBF58476D1CE4E5B9ULL;
 
 	return (unsigned)( ( h ^ ( h >> 32 ) ) & ( VK_DRAW_SET_HASH - 1u ) );
 }
 
-/* ---- the descriptor sets: one per (view, sampler) pair, cached; the menu
- * rebinds the same art every frame */
+/* ---- the descriptor sets: one per (slot, view, sampler) triple, cached;
+ * keying by frame-in-flight slot prevents vkUpdateDescriptorSets from ever
+ * mutating a descriptor set still referenced by the other slot's GPU work */
 #define VK_SET_SLOTS VK_DRAW_SET_SLOTS
 
 typedef struct {
+	int				slot;
+	int				lastFrame;
 	VkImageView		view;
 	VkSampler		sampler;
 	VkDescriptorSet	set;
@@ -697,23 +701,49 @@ qboolean VK_Draw_Init( void )
 	return qtrue;
 }
 
-void VK_Draw_Shutdown( void )
+void VK_Draw_ResetSets( void )
 {
 	int i;
 
+	memset( vk_sets, 0, sizeof( vk_sets ) );
+	for ( i = 0; i < VK_SET_SLOTS; i++ ) {
+		vk_sets[i].set = VK_NULL_HANDLE;
+		vk_sets[i].lastFrame = -1;
+	}
+	vk_numSets = 0;
+	memset( s_setIndex, 0, sizeof( s_setIndex ) );
+	memset( s_boundSet, 0, sizeof( s_boundSet ) );
+	memset( s_boundSetFrame, 0, sizeof( s_boundSetFrame ) );
+	s_2dLastSetIndex = -1;
+}
+
+void VK_Draw_ResetPipelines( void )
+{
+	int i;
+
+	if ( vk.device != VK_NULL_HANDLE ) {
+		for ( i = 0; i < VK_PIPELINE_SLOTS; i++ ) {
+			if ( vk_pipelines[i].used && vk_pipelines[i].pipeline != VK_NULL_HANDLE && qvk.DestroyPipeline ) {
+				qvk.DestroyPipeline( vk.device, vk_pipelines[i].pipeline, NULL );
+			}
+			vk_pipelines[i].pipeline = VK_NULL_HANDLE;
+			vk_pipelines[i].used = qfalse;
+		}
+	}
+	vk_numPipelines = 0;
+	memset( s_pipelineIndex, 0, sizeof( s_pipelineIndex ) );
+	memset( s_boundPipeline, 0, sizeof( s_boundPipeline ) );
+	memset( s_boundPipelineFrame, 0, sizeof( s_boundPipelineFrame ) );
+}
+
+void VK_Draw_Shutdown( void )
+{
 	if ( vk.device == VK_NULL_HANDLE ) {
 		return;
 	}
 
-	for ( i = 0; i < VK_PIPELINE_SLOTS; i++ ) {
-		if ( vk_pipelines[i].used && vk_pipelines[i].pipeline != VK_NULL_HANDLE && qvk.DestroyPipeline ) {
-			qvk.DestroyPipeline( vk.device, vk_pipelines[i].pipeline, NULL );
-		}
-		vk_pipelines[i].pipeline = VK_NULL_HANDLE;
-		vk_pipelines[i].used = qfalse;
-	}
-	vk_numPipelines = 0;
-	memset( s_pipelineIndex, 0, sizeof( s_pipelineIndex ) );
+	VK_Draw_ResetPipelines();
+	VK_Draw_ResetSets();
 
 	if ( vk_draw.layout != VK_NULL_HANDLE && qvk.DestroyPipelineLayout ) {
 		qvk.DestroyPipelineLayout( vk.device, vk_draw.layout, NULL );
@@ -806,7 +836,7 @@ VkPipeline VK_Draw_Pipeline( const vkPipelineKey_t *key )
 
 /* (Re)point a set at a live view: the hit path and the allocate path both end
    here, so a set that outlived its image is repaired rather than reused. */
-static void VK_Draw_WriteSet( int i, VkImageView view, VkSampler sampler )
+static void VK_Draw_WriteSet( int i, int slot, int frame, VkImageView view, VkSampler sampler )
 {
 	VkDescriptorImageInfo imageInfo;
 	VkWriteDescriptorSet write;
@@ -826,6 +856,8 @@ static void VK_Draw_WriteSet( int i, VkImageView view, VkSampler sampler )
 
 	qvk.UpdateDescriptorSets( vk.device, 1, &write, 0, NULL );
 
+	vk_sets[i].slot = slot;
+	vk_sets[i].lastFrame = frame;
 	vk_sets[i].view = view;
 	vk_sets[i].sampler = sampler;
 	vk_sets[i].gen = s_setGen;
@@ -836,6 +868,8 @@ qboolean VK_Draw_BindTexture( VkCommandBuffer cmd, VkImageView view, VkSampler s
 	VkDescriptorSetAllocateInfo allocInfo;
 	VkDescriptorSet set = VK_NULL_HANDLE;
 	unsigned	h;
+	int slot = VK_Draw_BindSlot();
+	int frame = RB_FrameCount();
 	int i, probe;
 
 	if ( view == VK_NULL_HANDLE || sampler == VK_NULL_HANDLE ) {
@@ -843,7 +877,7 @@ qboolean VK_Draw_BindTexture( VkCommandBuffer cmd, VkImageView view, VkSampler s
 		return qfalse;
 	}
 
-	h = VK_Draw_SetHash( view, sampler );
+	h = VK_Draw_SetHash( slot, view, sampler );
 
 	for ( probe = 0; probe < VK_DRAW_SET_HASH; probe++ ) {
 		int at = s_setIndex[( h + probe ) & ( VK_DRAW_SET_HASH - 1u )];
@@ -852,12 +886,19 @@ qboolean VK_Draw_BindTexture( VkCommandBuffer cmd, VkImageView view, VkSampler s
 			break;
 		}
 		at--;
-		if ( vk_sets[at].used && vk_sets[at].view == view && vk_sets[at].sampler == sampler ) {
-			/* a set written before a texture create/destroy describes the image
-			   that used to own the handle, so it is rewritten, never reused */
+		if ( vk_sets[at].used && vk_sets[at].slot == slot
+			 && vk_sets[at].view == view && vk_sets[at].sampler == sampler ) {
 			if ( vk_sets[at].gen != s_setGen ) {
+				/* Never mutate a descriptor set already bound in the currently
+				   recording command buffer (VUID-vkUpdateDescriptorSets-None-03047):
+				   fall through to allocate a fresh set if lastFrame == frame. */
+				if ( vk_sets[at].lastFrame == frame ) {
+					continue;
+				}
 				s_setStaleRows++;
-				VK_Draw_WriteSet( at, view, sampler );
+				VK_Draw_WriteSet( at, slot, frame, view, sampler );
+			} else {
+				vk_sets[at].lastFrame = frame;
 			}
 			set = vk_sets[at].set;
 			i = at;		/* the cache-hit path skips the slot scan below: the row reads the real index */
@@ -890,7 +931,7 @@ qboolean VK_Draw_BindTexture( VkCommandBuffer cmd, VkImageView view, VkSampler s
 		}
 
 		vk_sets[i].used = qtrue;
-		VK_Draw_WriteSet( i, view, sampler );
+		VK_Draw_WriteSet( i, slot, frame, view, sampler );
 
 		if ( i == vk_numSets ) {
 			vk_numSets = i + 1;

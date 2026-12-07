@@ -668,9 +668,9 @@ void Key_Bind_f(void)
 
     cmd[0] = 0; 
     for (i = 2; i < c; i++) {
-        strcat(cmd, Cmd_Argv(i));
+        Q_strcat(cmd, sizeof(cmd), Cmd_Argv(i));
         if (i != (c - 1)) {
-            strcat(cmd, " ");
+            Q_strcat(cmd, sizeof(cmd), " ");
         }
     }
 
@@ -705,9 +705,9 @@ void Key_AltBind_f(void)
 
     cmd[0] = 0; 
     for (i = 2; i < c; i++) {
-        strcat(cmd, Cmd_Argv(i));
+        Q_strcat(cmd, sizeof(cmd), Cmd_Argv(i));
         if (i != (c - 1)) {
-            strcat(cmd, " ");
+            Q_strcat(cmd, sizeof(cmd), " ");
         }
     }
 
@@ -742,9 +742,9 @@ void Key_CtrlBind_f(void)
 
     cmd[0] = 0; 
     for (i = 2; i < c; i++) {
-        strcat(cmd, Cmd_Argv(i));
+        Q_strcat(cmd, sizeof(cmd), Cmd_Argv(i));
         if (i != (c - 1)) {
-            strcat(cmd, " ");
+            Q_strcat(cmd, sizeof(cmd), " ");
         }
     }
 
@@ -844,7 +844,7 @@ void CL_InitKeyCommands(void)
     Cmd_AddCommand("unbindall", Key_Unbindall_f);
     Cmd_AddCommand("bindlist", Key_Bindlist_f);
     Cmd_AddCommand("altbindlist", Key_AltBindlist_f);
-    Cmd_AddCommand("ctrlbindlist", Key_AltBindlist_f);
+    Cmd_AddCommand("ctrlbindlist", Key_CtrlBindlist_f);
 
     memset(menubound, 0, sizeof(menubound));
 
@@ -853,10 +853,23 @@ void CL_InitKeyCommands(void)
     }
 }
 
+static qboolean CL_KeyAllowedWhilePaused(const char *kb)
+{
+    if (!kb) {
+        return qfalse;
+    }
+    return !Q_stricmp(kb, "pause")
+        || !Q_stricmp(kb, "oh2_directfx_toggle")
+        || !Q_stricmp(kb, "screenshot")
+        || !Q_stricmp(kb, "screenshotJPEG")
+        || !Q_stricmp(kb, "ui_quickload");
+}
+
 void CL_AddKeyUpCommands(int key, char *kb, unsigned time)
 {
     int      i;
     char     button[1024], *buttonPtr;
+    char    *buttonEnd = button + sizeof(button) - 1;
     char     cmd[1024];
     qboolean keyevent;
 
@@ -883,7 +896,9 @@ void CL_AddKeyUpCommands(int key, char *kb, unsigned time)
                 i++;
             }
         }
-        *buttonPtr++ = kb[i];
+        if (buttonPtr < buttonEnd) {
+            *buttonPtr++ = kb[i];
+        }
         if (!kb[i]) {
             break;
         }
@@ -894,6 +909,10 @@ void CL_KeyEvent(int key, qboolean down, unsigned time)
 {
     char *kb;
     char  cmd[1024];
+
+    if (key < 0 || key >= MAX_KEYS) {
+        return;
+    }
 
     keys[key].down = down;
 
@@ -1015,17 +1034,17 @@ void CL_KeyEvent(int key, qboolean down, unsigned time)
             Message_Key(key);
         } else if (cls.state != CA_DISCONNECTED || menubound[key]) {
             kb = altkeys[key].binding;
-            if (kb && paused->integer && Q_stricmp(kb, "pause")) {
+            if (kb && paused->integer && !CL_KeyAllowedWhilePaused(kb)) {
                 return;
             }
             if (!kb || !altkeys[key].down) {
                 kb = ctrlkeys[key].binding;
-                if (kb && paused->integer && Q_stricmp(kb, "pause")) {
+                if (kb && paused->integer && !CL_KeyAllowedWhilePaused(kb)) {
                     return;
                 }
                 if (!kb || !ctrlkeys[key].down) {
                     kb = keys[key].binding;
-                    if (kb && paused->integer && Q_stricmp(kb, "pause")) {
+                    if (kb && paused->integer && !CL_KeyAllowedWhilePaused(kb)) {
                         return;
                     }
                 }
@@ -1035,8 +1054,9 @@ void CL_KeyEvent(int key, qboolean down, unsigned time)
                     Com_Printf("%s is unbound, use controls menu to set.\n", Key_KeynumToString(key));
                 }
             } else if (kb[0] == '+') {
-                int  i;
-                char button[1024], *buttonPtr;
+                int   i;
+                char  button[1024], *buttonPtr;
+                char *buttonEnd = button + sizeof(button) - 1;
                 buttonPtr = button;
                 for (i = 0;; i++) {
                     if (kb[i] == ';' || !kb[i]) {
@@ -1053,7 +1073,9 @@ void CL_KeyEvent(int key, qboolean down, unsigned time)
                             i++;
                         }
                     }
-                    *buttonPtr++ = kb[i];
+                    if (buttonPtr < buttonEnd) {
+                        *buttonPtr++ = kb[i];
+                    }
                     if (!kb[i]) {
                         break;
                     }
@@ -1085,7 +1107,7 @@ void CL_Key_ForceCommand(int key, unsigned int time)
     const char *kb;
     char        cmd[1024];
 
-    if (cls.state == CA_DISCONNECTED) {
+    if (cls.state == CA_DISCONNECTED || key < 0 || key >= MAX_KEYS) {
         return;
     }
 
@@ -1093,6 +1115,7 @@ void CL_Key_ForceCommand(int key, unsigned int time)
     if (kb) {
         if (*kb == '+') {
             Com_sprintf(cmd, sizeof(cmd), "%s %i %i\n", kb, key, time);
+            Cbuf_AddText(cmd);
         } else {
             Cbuf_AddText(keys[key].binding);
             Cbuf_AddText("\n");

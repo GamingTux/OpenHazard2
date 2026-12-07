@@ -99,6 +99,7 @@ typedef struct jobpool_s {
 
 static jobpool_t jobs_pool;
 
+static SDL_SpinLock jobs_statsLock = 0;
 static jobpoolStats_t jobs_stats;
 
 void JobPool_SplitWorkers( int coreCount, int isAndroid, int requested, int critical,
@@ -234,6 +235,7 @@ void JobPool_Init( const char *name, int requestedWorkers ) {
 	if ( jobs_pool.started ) {
 		return;
 	}
+	jobs_pool.shutdown = qfalse;
 	jobs_pool.started = qtrue;
 	jobs_pool.name = name ? name : "jobs";
 
@@ -300,6 +302,7 @@ void JobPool_Shutdown( void ) {
 
 	if ( !jobs_pool.mutex ) {
 		jobs_pool.numWorkers = 0;
+		jobs_pool.shutdown = qfalse;
 		jobs_pool.started = qfalse;
 		return;
 	}
@@ -336,6 +339,7 @@ void JobPool_Shutdown( void ) {
 	jobs_pool.idle = NULL;
 	jobs_pool.mutex = NULL;
 	jobs_pool.numWorkers = 0;
+	jobs_pool.shutdown = qfalse;
 	jobs_pool.started = qfalse;
 }
 
@@ -371,7 +375,9 @@ qboolean JobPool_AddChecked( void ( *fn )( void *ctx, int begin, int end ), void
 		/* A refused range has not run and would never run: count it, so the
 		   caller that checks can run the range itself instead of silently
 		   losing the output it covers. */
+		SDL_AtomicLock( &jobs_statsLock );
 		jobs_stats.droppedRanges++;
+		SDL_AtomicUnlock( &jobs_statsLock );
 		return qfalse;
 	}
 	job = &jobs_pool.jobs[ jobs_pool.numJobs++ ];
@@ -482,8 +488,10 @@ void JobPool_ParallelRange( int count, int minChunk,
 		return;
 	}
 	if ( count <= minChunk ) {
+		SDL_AtomicLock( &jobs_statsLock );
 		jobs_stats.inlineCalls++;
 		jobs_stats.inlineElements += count;
+		SDL_AtomicUnlock( &jobs_statsLock );
 		fn( ctx, 0, count );
 		return;
 	}
@@ -497,8 +505,10 @@ void JobPool_ParallelRange( int count, int minChunk,
 		chunks = jobs_pool.numWorkers + 1;
 	}
 	if ( chunks < 2 ) {
+		SDL_AtomicLock( &jobs_statsLock );
 		jobs_stats.inlineCalls++;
 		jobs_stats.inlineElements += count;
+		SDL_AtomicUnlock( &jobs_statsLock );
 		fn( ctx, 0, count );
 		return;
 	}
@@ -521,8 +531,10 @@ void JobPool_ParallelRange( int count, int minChunk,
 			   one of them beside the queued ones is the same set of writes, and
 			   it still finishes before RunAndWait joins the batch.  Dropping it
 			   would leave exactly the elements the range covers unupdated. */
+			SDL_AtomicLock( &jobs_statsLock );
 			jobs_stats.inlineCalls++;
 			jobs_stats.inlineElements += end - begin;
+			SDL_AtomicUnlock( &jobs_statsLock );
 			ranInline = 1;
 			fn( ctx, begin, end );
 		}
@@ -531,14 +543,18 @@ void JobPool_ParallelRange( int count, int minChunk,
 	   whole-range fallback below would run those chunks a second time. */
 	if ( jobs_pool.numJobs == 0 && !ranInline ) {
 		JobPool_RunAndWait();
+		SDL_AtomicLock( &jobs_statsLock );
 		jobs_stats.inlineCalls++;
 		jobs_stats.inlineElements += count;
+		SDL_AtomicUnlock( &jobs_statsLock );
 		fn( ctx, 0, count );
 		return;
 	}
 
+	SDL_AtomicLock( &jobs_statsLock );
 	jobs_stats.batches++;
 	jobs_stats.parallelElements += count;
+	SDL_AtomicUnlock( &jobs_statsLock );
 
 	JobPool_RunAndWait();
 }
@@ -547,15 +563,19 @@ void JobPool_GetStats( jobpoolStats_t *out ) {
 	if ( !out ) {
 		return;
 	}
+	SDL_AtomicLock( &jobs_statsLock );
 	*out = jobs_stats;
+	SDL_AtomicUnlock( &jobs_statsLock );
 	out->workers = jobs_pool.numWorkers;
 }
 
 void JobPool_ResetStats( void ) {
 	int workers = jobs_pool.numWorkers;
 
+	SDL_AtomicLock( &jobs_statsLock );
 	memset( &jobs_stats, 0, sizeof( jobs_stats ) );
 	jobs_stats.workers = workers;
+	SDL_AtomicUnlock( &jobs_statsLock );
 }
 
 typedef struct selftest_s {

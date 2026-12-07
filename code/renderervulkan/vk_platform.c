@@ -242,8 +242,35 @@ qboolean VK_Surface_Create( void )
 		return qfalse;
 	}
 
-	SDL_GetWindowSize( SDL_window, &surfaceWidth, &surfaceHeight );
+	SDL_Vulkan_GetDrawableSize( SDL_window, &surfaceWidth, &surfaceHeight );
 	return qtrue;
+}
+
+void VK_Platform_GetDrawableSize( int *width, int *height )
+{
+	int w = (int)vk.swapchainExtent.width;
+	int h = (int)vk.swapchainExtent.height;
+
+	if ( !vk.headless && SDL_window ) {
+		if ( SDL_GetWindowFlags( SDL_window ) & SDL_WINDOW_MINIMIZED ) {
+			w = 0;
+			h = 0;
+		} else {
+			int dw = 0, dh = 0;
+			SDL_Vulkan_GetDrawableSize( SDL_window, &dw, &dh );
+			if ( dw > 0 && dh > 0 ) {
+				w = dw;
+				h = dh;
+			}
+		}
+	}
+
+	if ( width ) {
+		*width = w;
+	}
+	if ( height ) {
+		*height = h;
+	}
 }
 
 void VK_Surface_Destroy( void )
@@ -300,7 +327,7 @@ int VK_Platform_Validation( void )
 
 qboolean VKimp_WindowCreate( int width, int height, int fullscreen, qboolean hidden )
 {
-	Uint32 flags = SDL_WINDOW_VULKAN;
+	Uint32 flags = SDL_WINDOW_VULKAN | SDL_WINDOW_ALLOW_HIGHDPI;
 
 	if ( hidden ) {
 		flags |= SDL_WINDOW_HIDDEN;
@@ -436,13 +463,36 @@ qboolean R_SetMode( int mode, glconfig_t *vkConfigOut )
 		}
 
 		if ( SDL_Vulkan_LoadLibrary( NULL ) != 0 ) {
-			static char loaderDetail[128];
+			qboolean loaded = qfalse;
+#ifdef __APPLE__
+			static const char *const appleLoaders[] = {
+				"@executable_path/libvulkan.1.dylib",
+				"@executable_path/../Frameworks/libvulkan.1.dylib",
+				"/opt/homebrew/lib/libvulkan.1.dylib",
+				"/opt/homebrew/lib/libMoltenVK.dylib",
+				"/usr/local/lib/libvulkan.1.dylib",
+				"/usr/local/lib/libMoltenVK.dylib",
+				"libvulkan.1.dylib",
+				"libMoltenVK.dylib",
+				NULL
+			};
+			int li;
+			for ( li = 0; appleLoaders[li]; li++ ) {
+				if ( SDL_Vulkan_LoadLibrary( appleLoaders[li] ) == 0 ) {
+					loaded = qtrue;
+					break;
+				}
+			}
+#endif
+			if ( !loaded ) {
+				static char loaderDetail[128];
 
-			/* SDL's own error names the cause; carry it in the row */
-			Com_sprintf( loaderDetail, sizeof( loaderDetail ),
-						 "SDL_Vulkan_LoadLibrary: %s", SDL_GetError() );
-			VK_Guard_Hit( VK_GSITE_LOADER, loaderDetail, VK_ERROR_INITIALIZATION_FAILED );
-			return qfalse;
+				/* SDL's own error names the cause; carry it in the row */
+				Com_sprintf( loaderDetail, sizeof( loaderDetail ),
+							 "SDL_Vulkan_LoadLibrary: %s", SDL_GetError() );
+				VK_Guard_Hit( VK_GSITE_LOADER, loaderDetail, VK_ERROR_INITIALIZATION_FAILED );
+				return qfalse;
+			}
 		}
 
 		if ( SDL_window ) {
@@ -480,6 +530,16 @@ qboolean R_SetMode( int mode, glconfig_t *vkConfigOut )
 			extensionNames[extensionCount++] = vk_debugExtension;
 		} else if ( validate ) {
 
+		}
+	}
+
+	if ( !headless && SDL_window ) {
+		int drawW = 0, drawH = 0;
+		SDL_Vulkan_GetDrawableSize( SDL_window, &drawW, &drawH );
+		if ( drawW > 0 && drawH > 0 ) {
+			width = drawW;
+			height = drawH;
+			aspect = (float)width / (float)height;
 		}
 	}
 
@@ -527,7 +587,7 @@ qboolean R_SetMode( int mode, glconfig_t *vkConfigOut )
 		int windowHeight = 0;
 
 		if ( SDL_window ) {
-			SDL_GetWindowSize( SDL_window, &windowWidth, &windowHeight );
+			SDL_Vulkan_GetDrawableSize( SDL_window, &windowWidth, &windowHeight );
 		}
 
 		/* surface= is the window the swapchain is created against: the mode is
@@ -564,6 +624,15 @@ void R_SetFullscreen( qboolean fullScreen, glconfig_t *vkConfigOut )
 	}
 
 	VK_Platform_ModeSize( r_mode->integer, &width, &height, &aspect );
+	{
+		int drawW = 0, drawH = 0;
+		SDL_Vulkan_GetDrawableSize( SDL_window, &drawW, &drawH );
+		if ( drawW > 0 && drawH > 0 ) {
+			width = drawW;
+			height = drawH;
+			aspect = (float)width / (float)height;
+		}
+	}
 
 	if ( vk.swapchain != VK_NULL_HANDLE ) {
 		/* This runs on the main thread, and the walk thread may be holding an

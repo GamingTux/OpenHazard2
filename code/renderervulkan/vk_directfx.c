@@ -50,7 +50,24 @@ typedef struct {
 	float	alpha;
 } contactShadow_t;
 
-static vec3_t rb_beamEdgeGlow = { 0.0f, 0.0f, 0.0f };
+static vec3_t   rb_beamEdgeGlow   = { 0.0f, 0.0f, 0.0f };
+static vec3_t   s_dfxSmoothCol    = { 0.14f, 0.17f, 0.21f };
+static qboolean s_dfxColInited    = qfalse;
+static float    s_dfxLastAtmoTime = -1.0f;
+static vec3_t   s_dfxSmoothGlow   = { 0.0f, 0.0f, 0.0f };
+static float    s_dfxLastGlowTime = -1.0f;
+
+void RB_DirectFx_Reset( void )
+{
+	VectorClear( rb_beamEdgeGlow );
+	s_dfxSmoothCol[0] = 0.14f;
+	s_dfxSmoothCol[1] = 0.17f;
+	s_dfxSmoothCol[2] = 0.21f;
+	s_dfxColInited = qfalse;
+	s_dfxLastAtmoTime = -1.0f;
+	VectorClear( s_dfxSmoothGlow );
+	s_dfxLastGlowTime = -1.0f;
+}
 
 static float DFx_Clamp( float lo, float hi, float v ) {
 	if ( v < lo ) return lo;
@@ -186,10 +203,10 @@ static void DFx_AppendQuad4( const vec3_t p0, const vec3_t p1, const vec3_t p2, 
 	tess.texCoords[ndx + 2][0][0] = 1.0f; tess.texCoords[ndx + 2][0][1] = 1.0f;
 	tess.texCoords[ndx + 3][0][0] = 0.0f; tess.texCoords[ndx + 3][0][1] = 1.0f;
 
-	*(unsigned int *)&tess.vertexColors[ndx + 0] =
-	*(unsigned int *)&tess.vertexColors[ndx + 1] =
-	*(unsigned int *)&tess.vertexColors[ndx + 2] =
-	*(unsigned int *)&tess.vertexColors[ndx + 3] = *(const unsigned int *)c;
+	memcpy( tess.vertexColors[ndx + 0], c, 4 );
+	memcpy( tess.vertexColors[ndx + 1], c, 4 );
+	memcpy( tess.vertexColors[ndx + 2], c, 4 );
+	memcpy( tess.vertexColors[ndx + 3], c, 4 );
 	tess.vertexColorValid = qtrue;
 
 	tess.indexes[tess.numIndexes + 0] = ndx + 0;
@@ -806,7 +823,7 @@ static void RB_DirectFx_ContactShadows( void )
 		}
 
 		mod = R_GetModelByHandle( ent->e.hModel );
-		if ( !mod || mod->type != MOD_TIKI ) {
+		if ( !mod || mod->type != MOD_TIKI || !mod->d.tiki || !mod->d.tiki->a ) {
 			continue;
 		}
 
@@ -843,13 +860,13 @@ static void RB_DirectFx_ContactShadows( void )
 			if ( R_WorldPointCluster( probe ) < 0 ) {
 				continue;
 			}
-			for ( dz = 4.0f; dz <= 76.0f; dz += 4.0f ) {
+			for ( dz = 18.0f; dz <= 72.0f; dz += 18.0f ) {
 				probe[2] = ent->e.origin[2] + 4.0f - dz;
 				if ( R_WorldPointCluster( probe ) < 0 ) {
 					float lo = probe[2];
-					float hi = probe[2] + 4.0f;
+					float hi = probe[2] + 18.0f;
 					int b;
-					for ( b = 0; b < 2; b++ ) {
+					for ( b = 0; b < 4; b++ ) {
 						float midZ = 0.5f * ( lo + hi );
 						probe[2] = midZ;
 						if ( R_WorldPointCluster( probe ) < 0 ) {
@@ -936,7 +953,7 @@ static void DFx_SampleRoomAmbient( const vec3_t camPos, vec3_t outCol )
 	float sumR = 0.0f, sumG = 0.0f, sumB = 0.0f, sumW = 0.0f;
 
 	if ( tr.world && tr.world->nodes ) {
-		mnode_t *leaf = R_PointInLeaf( camPos );
+		mnode_t *leaf = R_WorldPointLeaf( camPos );
 		if ( leaf && leaf->lights && leaf->numlights > 0 ) {
 			int i;
 			for ( i = 0; i < leaf->numlights; i++ ) {
@@ -980,10 +997,8 @@ static void RB_DirectFx_Atmosphere( void )
 {
 	static const float sliceDist[2]  = { 620.0f, 1250.0f };
 	static const float sliceAlpha[2] = { 0.036f, 0.044f  };
-	static vec3_t smoothCol = { 0.14f, 0.17f, 0.21f };
-	static qboolean colInited = qfalse;
 	vec3_t targetCol, camPos;
-	float intensity, tanX, tanY, maxZ;
+	float intensity, tanX, tanY, maxZ, now, dt, blend;
 	int i, drawn = 0;
 
 	if ( !r_atmosphere || !r_atmosphere->integer || !tr.atmosphereShader ) {
@@ -1001,14 +1016,18 @@ static void RB_DirectFx_Atmosphere( void )
 	VectorCopy( backEnd.viewParms.ori.origin, camPos );
 	DFx_SampleRoomAmbient( camPos, targetCol );
 
-	if ( !colInited ) {
-		VectorCopy( targetCol, smoothCol );
-		colInited = qtrue;
+	now = backEnd.refdef.floatTime;
+	if ( !s_dfxColInited || s_dfxLastAtmoTime < 0.0f || now < s_dfxLastAtmoTime ) {
+		VectorCopy( targetCol, s_dfxSmoothCol );
+		s_dfxColInited = qtrue;
 	} else {
-		smoothCol[0] += ( targetCol[0] - smoothCol[0] ) * 0.06f;
-		smoothCol[1] += ( targetCol[1] - smoothCol[1] ) * 0.06f;
-		smoothCol[2] += ( targetCol[2] - smoothCol[2] ) * 0.06f;
+		dt = DFx_Clamp( 0.0f, 0.25f, now - s_dfxLastAtmoTime );
+		blend = 1.0f - expf( -3.6f * dt );
+		s_dfxSmoothCol[0] += ( targetCol[0] - s_dfxSmoothCol[0] ) * blend;
+		s_dfxSmoothCol[1] += ( targetCol[1] - s_dfxSmoothCol[1] ) * blend;
+		s_dfxSmoothCol[2] += ( targetCol[2] - s_dfxSmoothCol[2] ) * blend;
 	}
+	s_dfxLastAtmoTime = now;
 
 	tanX = tanf( DEG2RAD( backEnd.viewParms.fovX * 0.5f ) ) * 1.06f;
 	tanY = tanf( DEG2RAD( backEnd.viewParms.fovY * 0.5f ) ) * 1.06f;
@@ -1040,9 +1059,9 @@ static void RB_DirectFx_Atmosphere( void )
 		VectorScale( backEnd.viewParms.ori.axis[1], d * tanX, left );
 		VectorScale( backEnd.viewParms.ori.axis[2], d * tanY, up );
 
-		c[0] = (byte)( smoothCol[0] * 255.0f );
-		c[1] = (byte)( smoothCol[1] * 255.0f );
-		c[2] = (byte)( smoothCol[2] * 255.0f );
+		c[0] = (byte)( s_dfxSmoothCol[0] * 255.0f );
+		c[1] = (byte)( s_dfxSmoothCol[1] * 255.0f );
+		c[2] = (byte)( s_dfxSmoothCol[2] * 255.0f );
 		c[3] = (byte)a;
 
 		RB_AddQuadStamp( center, left, up, c );
@@ -1064,9 +1083,11 @@ void RB_DirectFx_RenderWorld3D( void )
 		VectorClear( rb_beamEdgeGlow );
 		return;
 	}
-	if ( backEnd.isHyperspace || backEnd.viewParms.isPortalSky ||
-		( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
-		VectorClear( rb_beamEdgeGlow );
+	if ( backEnd.isHyperspace || backEnd.viewParms.isPortal || backEnd.viewParms.isMirror ||
+		backEnd.viewParms.isPortalSky || ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
+		if ( !backEnd.viewParms.isPortal && !backEnd.viewParms.isMirror ) {
+			VectorClear( rb_beamEdgeGlow );
+		}
 		return;
 	}
 
@@ -1094,7 +1115,6 @@ void RB_DirectFx_RenderWorld3D( void )
 
 void RB_DirectFx_RenderOverlay( void )
 {
-	static vec3_t smoothGlow = { 0.0f, 0.0f, 0.0f };
 	float strength = 0.0f;
 	int vigAlpha = 0;
 	qboolean doVig = qfalse;
@@ -1108,7 +1128,8 @@ void RB_DirectFx_RenderOverlay( void )
 	byte c[4];
 
 	if ( !r_directFx || !r_directFx->integer ) {
-		VectorClear( smoothGlow );
+		VectorClear( s_dfxSmoothGlow );
+		s_dfxLastGlowTime = -1.0f;
 		return;
 	}
 	if ( backEnd.isHyperspace || backEnd.viewParms.isPortal || backEnd.viewParms.isMirror ||
@@ -1129,6 +1150,11 @@ void RB_DirectFx_RenderOverlay( void )
 
 	if ( r_dlightGlow && r_dlightGlow->integer && tr.edgeGlowShader ) {
 		int i;
+		float now = backEnd.refdef.floatTime;
+		float dt = ( s_dfxLastGlowTime >= 0.0f && now >= s_dfxLastGlowTime )
+				   ? DFx_Clamp( 0.0f, 0.25f, now - s_dfxLastGlowTime ) : 0.016f;
+		s_dfxLastGlowTime = now;
+
 		for ( i = 0; i < backEnd.refdef.num_dlights; i++ ) {
 			const dlight_t *l = &backEnd.refdef.dlights[i];
 			float range = l->radius * 1.45f + 110.0f;
@@ -1146,14 +1172,16 @@ void RB_DirectFx_RenderOverlay( void )
 		targetGlow[2] = DFx_Clamp( 0.0f, 0.26f, targetGlow[2] + rb_beamEdgeGlow[2] );
 
 		for ( i = 0; i < 3; i++ ) {
-			float rate = ( targetGlow[i] > smoothGlow[i] ) ? 0.45f : 0.18f;
-			smoothGlow[i] += ( targetGlow[i] - smoothGlow[i] ) * rate;
+			float rate = ( targetGlow[i] > s_dfxSmoothGlow[i] ) ? 36.0f : 12.0f;
+			float blend = 1.0f - expf( -rate * dt );
+			s_dfxSmoothGlow[i] += ( targetGlow[i] - s_dfxSmoothGlow[i] ) * blend;
 		}
-		if ( smoothGlow[0] + smoothGlow[1] + smoothGlow[2] > 0.012f ) {
+		if ( s_dfxSmoothGlow[0] + s_dfxSmoothGlow[1] + s_dfxSmoothGlow[2] > 0.012f ) {
 			doGlow = qtrue;
 		}
 	} else {
-		VectorClear( smoothGlow );
+		VectorClear( s_dfxSmoothGlow );
+		s_dfxLastGlowTime = -1.0f;
 	}
 
 	if ( !doVig && !doGlow ) {
@@ -1181,9 +1209,9 @@ void RB_DirectFx_RenderOverlay( void )
 	}
 
 	if ( doGlow ) {
-		c[0] = (byte)( DFx_Clamp( 0.0f, 1.0f, smoothGlow[0] ) * 255.0f );
-		c[1] = (byte)( DFx_Clamp( 0.0f, 1.0f, smoothGlow[1] ) * 255.0f );
-		c[2] = (byte)( DFx_Clamp( 0.0f, 1.0f, smoothGlow[2] ) * 255.0f );
+		c[0] = (byte)( DFx_Clamp( 0.0f, 1.0f, s_dfxSmoothGlow[0] ) * 255.0f );
+		c[1] = (byte)( DFx_Clamp( 0.0f, 1.0f, s_dfxSmoothGlow[1] ) * 255.0f );
+		c[2] = (byte)( DFx_Clamp( 0.0f, 1.0f, s_dfxSmoothGlow[2] ) * 255.0f );
 		c[3] = 255;
 		RB_BeginSurface( tr.edgeGlowShader, 0 );
 		DFx_AppendQuad4( q0, q1, q2, q3, c );

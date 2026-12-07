@@ -95,9 +95,15 @@ qboolean VK_Memory_AllocImage( VkImage image, VkMemoryPropertyFlags wanted, VkDe
 		return qfalse;
 	}
 
-	return VK_Guard_Result( VK_GSITE_ALLOC,
-							qvk.BindImageMemory( vk.device, image, *memory, 0 ),
-							"vkBindImageMemory" );
+	if ( !VK_Guard_Result( VK_GSITE_ALLOC,
+						   qvk.BindImageMemory( vk.device, image, *memory, 0 ),
+						   "vkBindImageMemory" ) ) {
+		qvk.FreeMemory( vk.device, *memory, NULL );
+		*memory = VK_NULL_HANDLE;
+		return qfalse;
+	}
+
+	return qtrue;
 }
 
 qboolean VK_Memory_AllocBuffer( VkBuffer buffer, VkMemoryPropertyFlags wanted, VkDeviceMemory *memory )
@@ -111,9 +117,15 @@ qboolean VK_Memory_AllocBuffer( VkBuffer buffer, VkMemoryPropertyFlags wanted, V
 		return qfalse;
 	}
 
-	return VK_Guard_Result( VK_GSITE_ALLOC,
-							qvk.BindBufferMemory( vk.device, buffer, *memory, 0 ),
-							"vkBindBufferMemory" );
+	if ( !VK_Guard_Result( VK_GSITE_ALLOC,
+						   qvk.BindBufferMemory( vk.device, buffer, *memory, 0 ),
+						   "vkBindBufferMemory" ) ) {
+		qvk.FreeMemory( vk.device, *memory, NULL );
+		*memory = VK_NULL_HANDLE;
+		return qfalse;
+	}
+
+	return qtrue;
 }
 
 qboolean VK_Memory_CreateBuffer( VkDeviceSize size, VkBufferUsageFlags usage,
@@ -144,6 +156,10 @@ qboolean VK_Memory_CreateBuffer( VkDeviceSize size, VkBufferUsageFlags usage,
 
 	if ( !VK_Guard_Result( VK_GSITE_ALLOC, qvk.BindBufferMemory( vk.device, *buffer, *memory, 0 ),
 						   "vkBindBufferMemory" ) ) {
+		qvk.DestroyBuffer( vk.device, *buffer, NULL );
+		qvk.FreeMemory( vk.device, *memory, NULL );
+		*buffer = VK_NULL_HANDLE;
+		*memory = VK_NULL_HANDLE;
 		return qfalse;
 	}
 

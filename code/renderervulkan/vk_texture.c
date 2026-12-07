@@ -196,6 +196,21 @@ void VK_Texture_Shutdown( void )
 }
 
 
+static VkPipelineStageFlags VK_Texture_LayoutStage( VkImageLayout layout )
+{
+	switch ( layout ) {
+	case VK_IMAGE_LAYOUT_UNDEFINED:
+		return VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+	case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+	case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
+		return VK_PIPELINE_STAGE_TRANSFER_BIT;
+	case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+		return VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
+	default:
+		return VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+	}
+}
+
 static void VK_Texture_Barrier( VkCommandBuffer cmd, VkImage image, VkImageLayout from,
 								VkImageLayout to, VkAccessFlags fromAccess, VkAccessFlags toAccess,
 								int mipLevels )
@@ -215,7 +230,7 @@ static void VK_Texture_Barrier( VkCommandBuffer cmd, VkImage image, VkImageLayou
 	barrier.srcAccessMask = fromAccess;
 	barrier.dstAccessMask = toAccess;
 
-	qvk.CmdPipelineBarrier( cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+	qvk.CmdPipelineBarrier( cmd, VK_Texture_LayoutStage( from ), VK_Texture_LayoutStage( to ),
 							0, 0, NULL, 0, NULL, 1, &barrier );
 }
 
@@ -318,17 +333,18 @@ qboolean VK_Texture_Create( int width, int height, int mipLevels, VkFormat forma
 						   "vkCreateImageView(texture)" ) ) {
 		qvk.DestroyImage( vk.device, tex->image, NULL );
 		tex->image = VK_NULL_HANDLE;
+		if ( tex->memory != VK_NULL_HANDLE && qvk.FreeMemory ) {
+			qvk.FreeMemory( vk.device, tex->memory, NULL );
+			tex->memory = VK_NULL_HANDLE;
+		}
 		return qfalse;
 	}
 
 	tex->inUse = qtrue;
 	vk_numTextures++;
 
-	/* the lifetime census counts what a registration can retire, so a map change
-	   names its own toll instead of printing the zero this row used to */
-	/* a new view object may reuse the handle value of a destroyed one, so the
-	   descriptor-set cache has to know a texture lifetime just turned over */
-	VK_Draw_TextureGenBump();
+	/* Only VK_Texture_Destroy invalidates an existing VkImageView handle; creating
+	   a fresh texture never invalidates already-live descriptor sets. */
 
 	*handleOut = i;
 
@@ -457,7 +473,7 @@ static void VK_Texture_StagingFree( vkTexture_t *tex )
 static void VK_Texture_QueueFree( vkTexture_t *tex )
 {
 	if ( tex->pending != NULL ) {
-		ri.Free( tex->pending );
+		free( tex->pending );
 		tex->pending = NULL;
 	}
 	tex->pendingCount = 0;
@@ -526,7 +542,7 @@ static qboolean VK_Texture_QueueReserve( vkTexture_t *tex )
 	}
 
 	cap = tex->pendingCap ? tex->pendingCap * 2 : VK_UPLOAD_QUEUE_MIN;
-	grown = (vkPendingUpload_t *)ri.Malloc( (int)( sizeof( *grown ) * (size_t)cap ) );
+	grown = (vkPendingUpload_t *)malloc( sizeof( *grown ) * (size_t)cap );
 	if ( grown == NULL ) {
 		VK_Guard_Hit( VK_GSITE_ALLOC, "upload queue alloc", VK_ERROR_OUT_OF_HOST_MEMORY );
 		return qfalse;
@@ -539,7 +555,7 @@ static qboolean VK_Texture_QueueReserve( vkTexture_t *tex )
 	tex->pending = grown;
 	tex->pendingCap = cap;
 	if ( old != NULL ) {
-		ri.Free( old );
+		free( old );
 	}
 
 	return qtrue;
@@ -1126,7 +1142,8 @@ qboolean VK_Texture_Publish( int handle )
 		barrier.srcAccessMask = VK_Texture_LayoutAccess( tex->layout );
 		barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
-		qvk.CmdPipelineBarrier( cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+		qvk.CmdPipelineBarrier( cmd, VK_Texture_LayoutStage( tex->layout ),
+								VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
 								0, 0, NULL, 0, NULL, 1, &barrier );
 	}
 
@@ -1194,6 +1211,7 @@ typedef struct {
 	VkDeviceSize    stagingBytes;
 	VkFence         fence;
 	qboolean        fenceUsed;
+	VkCommandPool   pool;			/* owning pool of cmd (may differ from shutdown thread) */
 	VkCommandBuffer cmd;			/* in flight until fence signals */
 } vkLightmapSlot_t;
 
@@ -1211,10 +1229,11 @@ static void VK_Lightmap_SlotRelease( vkLightmapSlot_t *slot )
 	}
 
 	if ( slot->cmd != VK_NULL_HANDLE ) {
-		if ( qvk.FreeCommandBuffers ) {
-			VK_Pool_FreeBuffers( VK_Upload_Pool(), 1, &slot->cmd );
+		if ( qvk.FreeCommandBuffers && slot->pool != VK_NULL_HANDLE ) {
+			VK_Pool_FreeBuffers( slot->pool, 1, &slot->cmd );
 		}
 		slot->cmd = VK_NULL_HANDLE;
+		slot->pool = VK_NULL_HANDLE;
 	}
 }
 
@@ -1423,6 +1442,7 @@ qboolean VK_Lightmap_UploadBatch( const int *handles, const int *pageIndex, int 
 	vk_uploadSubmits++;
 	vk_uploadMips += count;
 
+	slot->pool = allocInfo.commandPool;
 	slot->cmd = cmd;			/* owned by the slot until its fence signals */
 	slot->fenceUsed = qtrue;
 	cmd = VK_NULL_HANDLE;
@@ -1541,7 +1561,7 @@ qboolean VK_Texture_ReadBlock( int handle, int x, int y, unsigned char out[4],
 		case VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK: bw = 4; bh = 4; bytesPerTexel = 16; break;
 		default:								break;
 		}
-		if ( bw > 1 ) {
+		if ( bw > 1 && blocked ) {
 			*blocked = 1;
 		}
 
@@ -1959,8 +1979,12 @@ qboolean VK_Texture_ReadPixels( int handle, unsigned char *out, size_t outBytes 
 	VkResult result;
 	qboolean ok = qfalse;
 
+	if ( handle < 0 || handle >= VK_MAX_TEXTURES ) {
+		VK_Guard_Hit( VK_GSITE_ALLOC, "readback texture out of range", VK_ERROR_TOO_MANY_OBJECTS );
+		return qfalse;
+	}
 	tex = &vk_textures[handle];
-	if ( !tex || tex->image == VK_NULL_HANDLE ) {
+	if ( !tex->inUse || tex->image == VK_NULL_HANDLE ) {
 		VK_Guard_Hit( VK_GSITE_ALLOC, "readback texture out of range", VK_ERROR_TOO_MANY_OBJECTS );
 		return qfalse;
 	}

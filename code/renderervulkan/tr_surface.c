@@ -169,6 +169,9 @@ void RB_SurfacePolychain( srfPoly_t *p ) {
 	numv = tess.numVertexes;
 	for ( i = 0; i < p->numVerts; i++ ) {
 		VectorCopy( p->verts[i].xyz, tess.xyz[numv] );
+		tess.normal[numv][0] = 0.0f;
+		tess.normal[numv][1] = 0.0f;
+		tess.normal[numv][2] = 1.0f;
 		tess.texCoords[numv][0][0] = p->verts[i].st[0];
 		tess.texCoords[numv][0][1] = p->verts[i].st[1];
 		*(int *)&tess.vertexColors[numv] = *(int *)p->verts[ i ].modulate;
@@ -399,13 +402,16 @@ void RB_SurfaceTriangles( srfTriangles_t *srf ) {
 		texCoords[2] = dv->lightmap[0];            
 		texCoords[3] = dv->lightmap[1];            
 
-		if ( srf->color ) {
-			color[0] = srf->color[ 3 * i + 0 ];
-			color[1] = srf->color[ 3 * i + 1 ];
-			color[2] = srf->color[ 3 * i + 2 ];
-			color[3] = dv->color[3];
-		} else {
-			*(int *)color = *(int *)dv->color;      
+		{
+			const byte *srfColor = srf->color[ RB_FrameSmpFrame() ];
+			if ( srfColor ) {
+				color[0] = srfColor[ 3 * i + 0 ];
+				color[1] = srfColor[ 3 * i + 1 ];
+				color[2] = srfColor[ 3 * i + 2 ];
+				color[3] = dv->color[3];
+			} else {
+				*(int *)color = *(int *)dv->color;
+			}
 		}
 	}
 
@@ -485,13 +491,16 @@ void RB_SurfaceTerrain( srfTriangles_t *srf ) {
 		texCoords[2] = dv->lightmap[0];
 		texCoords[3] = dv->lightmap[1];
 
-		if ( srf->color ) {
-			color[0] = srf->color[ 3 * i + 0 ];
-			color[1] = srf->color[ 3 * i + 1 ];
-			color[2] = srf->color[ 3 * i + 2 ];
-			color[3] = dv->color[3];
-		} else {
-			*(int *)color = *(int *)dv->color;
+		{
+			const byte *srfColor = srf->color[ RB_FrameSmpFrame() ];
+			if ( srfColor ) {
+				color[0] = srfColor[ 3 * i + 0 ];
+				color[1] = srfColor[ 3 * i + 1 ];
+				color[2] = srfColor[ 3 * i + 2 ];
+				color[3] = dv->color[3];
+			} else {
+				*(int *)color = *(int *)dv->color;
+			}
 		}
 	}
 
@@ -614,15 +623,18 @@ void RB_SurfaceFace( srfSurfaceFace_t *surf ) {
 		tess.texCoords[ndx][1][0] = v[5];
 		tess.texCoords[ndx][1][1] = v[6];
 
-		if ( surf->color ) {
-			const byte *src = surf->color + 3 * i;
-			byte	   *dst = tess.vertexColors[ndx];
-			dst[0] = src[0];
-			dst[1] = src[1];
-			dst[2] = src[2];
-			dst[3] = ( (const byte *)&v[7] )[3];
-		} else {
-			*(unsigned int*)&tess.vertexColors[ndx] = *(unsigned int*)&v[7];
+		{
+			const byte *surfColor = surf->color[ RB_FrameSmpFrame() ];
+			if ( surfColor ) {
+				const byte *src = surfColor + 3 * i;
+				byte	   *dst = tess.vertexColors[ndx];
+				dst[0] = src[0];
+				dst[1] = src[1];
+				dst[2] = src[2];
+				dst[3] = ( (const byte *)&v[7] )[3];
+			} else {
+				*(unsigned int*)&tess.vertexColors[ndx] = *(unsigned int*)&v[7];
+			}
 		}
 		tess.vertexDlightBits[ndx] = dlightBits;
 	}

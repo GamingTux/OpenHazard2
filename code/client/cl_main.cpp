@@ -1350,6 +1350,10 @@ void CL_ServersResponsePacket( const netadr_t* from, msg_t *msg ) {
 			c = *buffptr++;
 		} while ( c != '\\' && buffptr < buffend );
 
+		if ( buffptr + 12 >= buffend ) {
+			break;
+		}
+
 		hi = CL_ServersResponseNibble( buffptr[0] );
 		lo = CL_ServersResponseNibble( buffptr[1] );
 		ips[numservers][0] = ( hi << 4 ) + lo;
@@ -1386,7 +1390,7 @@ void CL_ServersResponsePacket( const netadr_t* from, msg_t *msg ) {
 			break;
 		}
 
-	} while ( buffptr[1] != 'E' || buffptr[2] != 'O' || buffptr[3] != 'T' );
+	} while ( buffptr + 3 < buffend && ( buffptr[1] != 'E' || buffptr[2] != 'O' || buffptr[3] != 'T' ) );
 
 	Com_Printf("%d servers parsed\n", numservers);
 
@@ -1482,8 +1486,8 @@ void CL_ConnectionlessPacket( netadr_t from, msg_t *msg ) {
 	}
 
 	// Retail compares this one with strcmp, not Q_stricmp (@0x001817C0).
+	// Disabled to prevent unauthenticated UDP reflection/amplification.
 	if ( !strcmp(c, "echo") ) {
-		CL_NET_OutOfBandPrint(from, "%s", Cmd_Argv(1) );
 		return;
 	}
 
@@ -2039,7 +2043,7 @@ void CL_InitRef( void ) {
 
     ri.CM_EntityString = CM_EntityString;
     ri.CM_MapTime = CM_MapTime;
-    ri.CM_BoxTrace = CM_BoxTrace;
+    ri.CM_BoxTrace = CM_BoxTraceReadOnly;
 	ri.SetPerformanceCounters = CL_RefSetPerformanceCounters;
 
     ri.DebugLines = &DebugLines;
@@ -2304,10 +2308,10 @@ static void CL_DirectFxToggle_f( void ) {
 	Cvar_Set( "r_directFx", next ? "1" : "0" );
 	if ( next ) {
 		Com_Printf( "OpenHazard2 Direct-FX: ENHANCED\n" );
-		Cmd_ExecuteString( "centerprint \"OpenHazard2 Direct-FX: ENHANCED\"\n" );
+		UI_UpdateCenterPrint( "OpenHazard2 Direct-FX: ENHANCED", 1.0f );
 	} else {
 		Com_Printf( "OpenHazard2 Direct-FX: CLASSIC\n" );
-		Cmd_ExecuteString( "centerprint \"OpenHazard2 Direct-FX: CLASSIC\"\n" );
+		UI_UpdateCenterPrint( "OpenHazard2 Direct-FX: CLASSIC", 1.0f );
 	}
 }
 
@@ -3472,15 +3476,15 @@ void CL_SaveShot_f( void ) {
 		return;
 	}
 
-	memcpy( expanded, "screenshot", 11 );
+	Q_strncpyz( expanded, "screenshot", sizeof( expanded ) );
 
 	for( i = 1; i < Cmd_Argc(); i++ )
 	{
-		strcat( expanded, " " );
-		strcat( expanded, Cmd_Argv( i ) );
+		Q_strcat( expanded, sizeof( expanded ), " " );
+		Q_strcat( expanded, sizeof( expanded ), Cmd_Argv( i ) );
 	}
 
-	strcat( expanded, "\n" );
+	Q_strcat( expanded, sizeof( expanded ), "\n" );
 
 	cls.saveShotFrames = 0;
 
@@ -3504,8 +3508,6 @@ void CL_SaveShot_f( void ) {
 		cls.saveShotDrawModel = drawviewmodel->value;
 		Cvar_SetValue( "r_drawviewmodel", 0.0f );
 	}
-
-	UpdateStereoSide( STEREO_CENTER );
 
 	/* The UI stays off until the renderer has taken the shot: restoring it here
 	   would let the next frame draw the pause menu, and that is the frame the

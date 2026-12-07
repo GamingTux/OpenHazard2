@@ -284,6 +284,30 @@ void Huff_offsetReceive (node_t *node, int *ch, byte *fin, int *offset) {
 	*offset = bloc;
 }
 
+int Huff_offsetReceiveBounded (node_t *node, int *ch, byte *fin, int *offset, int maxBits) {
+	bloc = *offset;
+	while (node && node->symbol == INTERNAL_NODE) {
+		if (bloc < 0 || bloc >= maxBits) {
+			*ch = 0;
+			*offset = bloc;
+			return 0;
+		}
+		if (get_bit(fin)) {
+			node = node->right;
+		} else {
+			node = node->left;
+		}
+	}
+	if (!node) {
+		*ch = 0;
+		*offset = bloc;
+		return 0;
+	}
+	*ch = node->symbol;
+	*offset = bloc;
+	return 1;
+}
+
 // is port-only and is gone, so the encoder writes the same bit pattern retail
 static void send(node_t *node, node_t *child, byte *fout) {
 	if (node->parent) {
@@ -320,14 +344,19 @@ void Huff_Decompress(msg_t *mbuf, int offset) {
 	int			ch, i, j;
 	size_t		cch;
 	size_t		size;
+	int			maxBits;
 	byte		seq[65536];
 	byte*		buffer;
 	huff_t		huff;
 
-	size = mbuf->cursize - offset;
+	if ( offset < 0 || (size_t)offset >= mbuf->cursize ) {
+		return;
+	}
+
+	size = mbuf->cursize - (size_t)offset;
 	buffer = mbuf->data + offset;
 
-	if ( size <= 0 ) {
+	if ( size < 2 ) {
 		return;
 	}
 
@@ -339,30 +368,44 @@ void Huff_Decompress(msg_t *mbuf, int offset) {
 	huff.tree->parent = huff.tree->left = huff.tree->right = NULL;
 
 	cch = buffer[0]*256 + buffer[1];
-	if ( cch > mbuf->maxsize - offset ) {
-		cch = mbuf->maxsize - offset;
+	if ( cch > mbuf->maxsize - (size_t)offset ) {
+		cch = mbuf->maxsize - (size_t)offset;
+	}
+	if ( cch > sizeof(seq) ) {
+		cch = sizeof(seq);
 	}
 	bloc = 16;
+	maxBits = (int)(size * 8);
 
 	for ( j = 0; (size_t)j < cch; j++ ) {
 		ch = 0;
-		if ( (size_t)(bloc >> 3) > size ) {
+		if ( bloc >= maxBits ) {
 			seq[j] = 0;
+			cch = (size_t)j;
 			break;
 		}
-		Huff_Receive(huff.tree, &ch, buffer);				
+		if ( !Huff_offsetReceiveBounded(huff.tree, &ch, buffer, &bloc, maxBits) ) {
+			seq[j] = 0;
+			cch = (size_t)j;
+			break;
+		}
 		if ( ch == NYT ) {								
+			if ( bloc + 8 > maxBits ) {
+				seq[j] = 0;
+				cch = (size_t)j;
+				break;
+			}
 			ch = 0;
 			for ( i = 0; i < 8; i++ ) {
 				ch = (ch<<1) + get_bit(buffer);
 			}
 		}
     
-		seq[j] = ch;									
+		seq[j] = (byte)ch;									
 
 		Huff_addRef(&huff, (byte)ch);								
 	}
-	mbuf->cursize = cch + offset;
+	mbuf->cursize = cch + (size_t)offset;
 	Com_Memcpy(mbuf->data + offset, seq, cch);
 }
 
@@ -371,14 +414,19 @@ extern 	int oldsize;
 void Huff_Compress(msg_t *mbuf, int offset) {
 	int			i, ch;
 	size_t		size;
+	size_t		outBytes;
 	byte		seq[65536];
 	byte*		buffer;
 	huff_t		huff;
 
-	size = mbuf->cursize - offset;
+	if ( offset < 0 || (size_t)offset >= mbuf->cursize ) {
+		return;
+	}
+
+	size = mbuf->cursize - (size_t)offset;
 	buffer = mbuf->data + offset;
 
-	if (size<=0) {
+	if ( size == 0 || size > 0xffff ) {
 		return;
 	}
 
@@ -395,6 +443,9 @@ void Huff_Compress(msg_t *mbuf, int offset) {
 	bloc = 16;
 
 	for (i=0; (size_t)i<size; i++ ) {
+		if ( (size_t)((bloc >> 3) + 64) >= sizeof(seq) ) {
+			return;
+		}
 		ch = buffer[i];
 		Huff_transmit(&huff, ch, seq);						
 		Huff_addRef(&huff, (byte)ch);								
@@ -402,8 +453,12 @@ void Huff_Compress(msg_t *mbuf, int offset) {
 
 	bloc += 8;												
 
-	mbuf->cursize = (bloc>>3) + offset;
-	Com_Memcpy(mbuf->data+offset, seq, (bloc>>3));
+	outBytes = (size_t)(bloc >> 3);
+	if ( outBytes > mbuf->maxsize - (size_t)offset ) {
+		outBytes = mbuf->maxsize - (size_t)offset;
+	}
+	mbuf->cursize = outBytes + (size_t)offset;
+	Com_Memcpy(mbuf->data+offset, seq, outBytes);
 }
 
 void Huff_Init(huffman_t *huff) {

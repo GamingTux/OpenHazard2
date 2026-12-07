@@ -24,13 +24,32 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 
 
-static vec3_t s_clipRawStart, s_clipRawEnd, s_clipRawMins, s_clipRawMaxs;
-static int s_clipRawCyl, s_clipRawValid;
+typedef struct {
+	vec3_t	start;
+	vec3_t	end;
+	vec3_t	mins;
+	vec3_t	maxs;
+	int		cyl;
+} cmRawClip_t;
 
+#define CM_RO_MAX_BRUSHES	128
+#define CM_RO_MAX_SURFS		64
 
-
-
-sphere_t sphere;
+static qboolean CM_MarkVisited( int *list, int *count, int maxCount, int idx ) {
+	int i;
+	if ( !list || !count ) {
+		return qfalse;
+	}
+	for ( i = 0; i < *count; i++ ) {
+		if ( list[i] == idx ) {
+			return qtrue;
+		}
+	}
+	if ( *count < maxCount ) {
+		list[( *count )++] = idx;
+	}
+	return qfalse;
+}
 
 
 void CM_ProjectPointOntoVector( vec3_t point, vec3_t vStart, vec3_t vDir, vec3_t vProj )
@@ -102,18 +121,18 @@ void CM_TestBoxInBrush( traceWork_t *tw, cbrush_t *brush ) {
 		return;
 	}
 
-   if ( sphere.use ) {
+   if ( tw->sphere.use ) {
 		for ( i = 6 ; i < brush->numsides ; i++ ) {
 			side = brush->sides + i;
 			plane = side->plane;
 
-			t = DotProduct( plane->normal, sphere.offset );
+			t = DotProduct( plane->normal, tw->sphere.offset );
 			if( t < 0 )
 			{
 				t = -t;
 			}
 
-			dist = t + plane->dist + sphere.radius;
+			dist = t + plane->dist + tw->sphere.radius;
 
 			d1 = DotProduct( tw->start, plane->normal ) - dist;
 			if ( d1 > 0 ) {
@@ -151,10 +170,16 @@ void CM_TestInLeaf( traceWork_t *tw, cLeaf_t *leaf ) {
 	for (k=0 ; k<leaf->numLeafBrushes ; k++) {
 		brushnum = cm.leafbrushes[leaf->firstLeafBrush+k];
 		b = &cm.brushes[brushnum];
-		if (b->checkcount == cm.checkcount) {
-			continue;	
+		if ( tw->readOnly ) {
+			if ( CM_MarkVisited( tw->visitedBrushes, tw->numVisitedBrushes, CM_RO_MAX_BRUSHES, brushnum ) ) {
+				continue;
+			}
+		} else {
+			if (b->checkcount == cm.checkcount) {
+				continue;	
+			}
+			b->checkcount = cm.checkcount;
 		}
-		b->checkcount = cm.checkcount;
 
 		if ( !(b->contents & tw->contents)) {
 			continue;
@@ -172,14 +197,21 @@ void CM_TestInLeaf( traceWork_t *tw, cLeaf_t *leaf ) {
 	if ( !cm_noCurves->integer ) {
 #endif 
 		for ( k = 0 ; k < leaf->numLeafSurfaces ; k++ ) {
-			patch = cm.surfaces[ cm.leafsurfaces[ leaf->firstLeafSurface + k ] ];
+			int surfIdx = cm.leafsurfaces[ leaf->firstLeafSurface + k ];
+			patch = cm.surfaces[ surfIdx ];
 			if ( !patch ) {
 				continue;
 			}
-			if ( patch->checkcount == cm.checkcount ) {
-				continue;	
+			if ( tw->readOnly ) {
+				if ( CM_MarkVisited( tw->visitedSurfs, tw->numVisitedSurfs, CM_RO_MAX_SURFS, surfIdx ) ) {
+					continue;
+				}
+			} else {
+				if ( patch->checkcount == cm.checkcount ) {
+					continue;	
+				}
+				patch->checkcount = cm.checkcount;
 			}
-			patch->checkcount = cm.checkcount;
 
 			if ( !(patch->contents & tw->contents)) {
 				continue;
@@ -195,11 +227,21 @@ void CM_TestInLeaf( traceWork_t *tw, cLeaf_t *leaf ) {
 
 	if ( cm.terrainEF2 ) {
 		for ( k = 0; k < leaf->numLeafSurfaces; k++ ) {
-			cTerrainEF2_t *ter = cm.terrainEF2[ cm.leafsurfaces[ leaf->firstLeafSurface + k ] ];
-			if ( !ter || ter->checkcount == cm.checkcount ) {
+			int surfIdx = cm.leafsurfaces[ leaf->firstLeafSurface + k ];
+			cTerrainEF2_t *ter = cm.terrainEF2[ surfIdx ];
+			if ( !ter ) {
 				continue;
 			}
-			ter->checkcount = cm.checkcount;
+			if ( tw->readOnly ) {
+				if ( CM_MarkVisited( tw->visitedSurfs, tw->numVisitedSurfs, CM_RO_MAX_SURFS, surfIdx | 0x40000000 ) ) {
+					continue;
+				}
+			} else {
+				if ( ter->checkcount == cm.checkcount ) {
+					continue;
+				}
+				ter->checkcount = cm.checkcount;
+			}
 			if ( !( ter->contents & tw->contents ) ) {
 				continue;
 			}
@@ -232,12 +274,15 @@ void CM_PositionTest( traceWork_t *tw ) {
 	ll.lastLeaf = 0;
 	ll.overflowed = qfalse;
 
-	cm.checkcount++;
+	if ( !tw->readOnly ) {
+		cm.checkcount++;
+	}
 
 	CM_BoxLeafnums_r( &ll, 0 );
 
-
-	cm.checkcount++;
+	if ( !tw->readOnly ) {
+		cm.checkcount++;
+	}
 
 	for (i=0 ; i < ll.count ; i++) {
 		CM_TestInLeaf( tw, &cm.leafs[leafs[i]] );
@@ -253,7 +298,9 @@ void CM_PositionTest( traceWork_t *tw ) {
 void CM_TraceThroughPatch( traceWork_t *tw, cPatch_t *patch ) {
 	float		oldFrac;
 
-	c_patch_traces++;
+	if ( !tw->readOnly ) {
+		c_patch_traces++;
+	}
 
 	oldFrac = tw->trace.fraction;
 
@@ -284,25 +331,27 @@ void CM_TraceThroughBrush( traceWork_t *tw, cbrush_t *brush ) {
 	leaveFrac = 1.0;
 	clipplane = NULL;
 
-	c_brush_traces++;
+	if ( !tw->readOnly ) {
+		c_brush_traces++;
+	}
 
 	getout = qfalse;
 	startout = qfalse;
 
 	leadside = NULL;
 	if( !( brush->contents & CONTENTS_SETCLIP ) || !tw->isPoint ) {
-		if( sphere.use ) {
+		if( tw->sphere.use ) {
 			for( i = 0; i < brush->numsides; i++ ) {
 				side = brush->sides + i;
 				plane = side->plane;
 
-				t = DotProduct( plane->normal, sphere.offset );
+				t = DotProduct( plane->normal, tw->sphere.offset );
 				if( t < 0 )
 				{
 					t = -t;
 				}
 
-				dist = t + plane->dist + sphere.radius;
+				dist = t + plane->dist + tw->sphere.radius;
 
 				d1 = DotProduct( tw->start, plane->normal ) - dist;
 				d2 = DotProduct( tw->end, plane->normal ) - dist;
@@ -504,11 +553,18 @@ void CM_TraceToLeaf( traceWork_t *tw, cLeaf_t *leaf, int leafFlags ) {
 	cPatch_t *patch;
 
 	for( k = 0; k<leaf->numLeafBrushes; k++ ) {
-		b = &cm.brushes[ cm.leafbrushes[ leaf->firstLeafBrush + k ] ];
-		if( b->checkcount == cm.checkcount ) {
-			continue;	
+		int brushIdx = cm.leafbrushes[ leaf->firstLeafBrush + k ];
+		b = &cm.brushes[ brushIdx ];
+		if ( tw->readOnly ) {
+			if ( CM_MarkVisited( tw->visitedBrushes, tw->numVisitedBrushes, CM_RO_MAX_BRUSHES, brushIdx ) ) {
+				continue;
+			}
+		} else {
+			if( b->checkcount == cm.checkcount ) {
+				continue;	
+			}
+			b->checkcount = cm.checkcount;
 		}
-		b->checkcount = cm.checkcount;
 
 		if( !( b->contents & tw->contents ) ) {
 			continue;
@@ -526,14 +582,21 @@ void CM_TraceToLeaf( traceWork_t *tw, cLeaf_t *leaf, int leafFlags ) {
 	if( !( leafFlags & 1 ) && !cm_noCurves->integer ) {
 #endif 
 		for( k = 0; k < leaf->numLeafSurfaces; k++ ) {
-			patch = cm.surfaces[ cm.leafsurfaces[ leaf->firstLeafSurface + k ] ];
+			int surfIdx = cm.leafsurfaces[ leaf->firstLeafSurface + k ];
+			patch = cm.surfaces[ surfIdx ];
 			if( !patch ) {
 				continue;
 			}
-			if( patch->checkcount == cm.checkcount ) {
-				continue;	
+			if ( tw->readOnly ) {
+				if ( CM_MarkVisited( tw->visitedSurfs, tw->numVisitedSurfs, CM_RO_MAX_SURFS, surfIdx ) ) {
+					continue;
+				}
+			} else {
+				if( patch->checkcount == cm.checkcount ) {
+					continue;	
+				}
+				patch->checkcount = cm.checkcount;
 			}
-			patch->checkcount = cm.checkcount;
 
 			if( !( patch->contents & tw->contents ) ) {
 				continue;
@@ -548,11 +611,21 @@ void CM_TraceToLeaf( traceWork_t *tw, cLeaf_t *leaf, int leafFlags ) {
 
 	if ( !( leafFlags & 2 ) && cm.terrainEF2 ) {
 		for ( k = 0; k < leaf->numLeafSurfaces; k++ ) {
-			cTerrainEF2_t *ter = cm.terrainEF2[ cm.leafsurfaces[ leaf->firstLeafSurface + k ] ];
-			if ( !ter || ter->checkcount == cm.checkcount ) {
+			int surfIdx = cm.leafsurfaces[ leaf->firstLeafSurface + k ];
+			cTerrainEF2_t *ter = cm.terrainEF2[ surfIdx ];
+			if ( !ter ) {
 				continue;
 			}
-			ter->checkcount = cm.checkcount;
+			if ( tw->readOnly ) {
+				if ( CM_MarkVisited( tw->visitedSurfs, tw->numVisitedSurfs, CM_RO_MAX_SURFS, surfIdx | 0x40000000 ) ) {
+					continue;
+				}
+			} else {
+				if ( ter->checkcount == cm.checkcount ) {
+					continue;
+				}
+				ter->checkcount = cm.checkcount;
+			}
 			if ( !( ter->contents & tw->contents ) ) {
 				continue;
 			}
@@ -795,20 +868,33 @@ void CM_TraceThroughTree( traceWork_t *tw, int num, float p1f, float p2f, vec3_t
 static void CM_BoxTraceInternal( trace_t *results, const vec3_t start, const vec3_t end,
                                  const vec3_t mins, const vec3_t maxs,
                                  clipHandle_t model, int brushmask, int cylinder,
-                                 int leafFlags ) {
+                                 int leafFlags, const sphere_t *inSphere,
+                                 const cmRawClip_t *inRaw, qboolean readOnly ) {
 	int			i;
 	traceWork_t	tw;
 	vec3_t		offset;
 	cmodel_t	*cmod;
+	int			visitedBrushes[CM_RO_MAX_BRUSHES];
+	int			visitedSurfs[CM_RO_MAX_SURFS];
+	int			numVisitedBrushes = 0;
+	int			numVisitedSurfs = 0;
 
 	cmod = CM_ClipHandleToModel( model );
 
-	cm.checkcount++;		
-
-	c_traces++;				
+	if ( !readOnly ) {
+		cm.checkcount++;		
+		c_traces++;				
+	}
 
 	Com_Memset( &tw, 0, sizeof( tw ) );
 	tw.trace.fraction = 1;	
+	tw.readOnly = readOnly;
+	if ( readOnly ) {
+		tw.visitedBrushes    = visitedBrushes;
+		tw.numVisitedBrushes = &numVisitedBrushes;
+		tw.visitedSurfs      = visitedSurfs;
+		tw.numVisitedSurfs   = &numVisitedSurfs;
+	}
 
 	if( !cm.numNodes ) {	
 		Com_Memset( results, 0, sizeof( *results ) );
@@ -836,24 +922,26 @@ static void CM_BoxTraceInternal( trace_t *results, const vec3_t start, const vec
 	tw.height = tw.size[ 1 ][ 2 ];
 	tw.radius = tw.size[ 1 ][ 0 ];
 
-	VectorCopy( start, tw.rawStart );
-	VectorCopy( end, tw.rawEnd );
-	VectorCopy( mins, tw.rawMins );
-	VectorCopy( maxs, tw.rawMaxs );
-	tw.rawCyl = cylinder;
-	if ( s_clipRawValid ) {
-		VectorCopy( s_clipRawStart, tw.rawStart );
-		VectorCopy( s_clipRawEnd, tw.rawEnd );
-		VectorCopy( s_clipRawMins, tw.rawMins );
-		VectorCopy( s_clipRawMaxs, tw.rawMaxs );
-		tw.rawCyl = s_clipRawCyl;
+	if ( inRaw ) {
+		VectorCopy( inRaw->start, tw.rawStart );
+		VectorCopy( inRaw->end, tw.rawEnd );
+		VectorCopy( inRaw->mins, tw.rawMins );
+		VectorCopy( inRaw->maxs, tw.rawMaxs );
+		tw.rawCyl = inRaw->cyl;
+	} else {
+		VectorCopy( start, tw.rawStart );
+		VectorCopy( end, tw.rawEnd );
+		VectorCopy( mins, tw.rawMins );
+		VectorCopy( maxs, tw.rawMaxs );
+		tw.rawCyl = cylinder;
 	}
 
-	if( cylinder && !sphere.use )
-	{
-		sphere.use = qtrue;
-		sphere.radius = ( tw.size[ 1 ][ 0 ] > tw.size[ 1 ][ 2 ] ) ? tw.size[ 1 ][ 2 ] : tw.size[ 1 ][ 0 ];
-		VectorSet( sphere.offset, 0, 0, tw.size[ 1 ][ 2 ] - sphere.radius );
+	if ( inSphere && inSphere->use ) {
+		tw.sphere = *inSphere;
+	} else if ( cylinder ) {
+		tw.sphere.use = qtrue;
+		tw.sphere.radius = ( tw.size[ 1 ][ 0 ] > tw.size[ 1 ][ 2 ] ) ? tw.size[ 1 ][ 2 ] : tw.size[ 1 ][ 0 ];
+		VectorSet( tw.sphere.offset, 0, 0, tw.size[ 1 ][ 2 ] - tw.sphere.radius );
 	}
 	tw.maxOffset = tw.size[ 1 ][ 0 ] + tw.size[ 1 ][ 1 ] + tw.size[ 1 ][ 2 ];
 
@@ -939,19 +1027,24 @@ static void CM_BoxTraceInternal( trace_t *results, const vec3_t start, const vec
 		tw.trace.fraction == 1.0 ||
 		VectorLengthSquared( tw.trace.plane.normal ) > 0.9999 );
 	*results = tw.trace;
-	sphere.use = qfalse;
 }
 
 void CM_BoxTrace( trace_t *results, const vec3_t start, const vec3_t end,
 				  const vec3_t mins, const vec3_t maxs,
 				  clipHandle_t model, int brushmask, int cylinder ) {
-	CM_BoxTraceInternal( results, start, end, mins, maxs, model, brushmask, cylinder, 0 );
+	CM_BoxTraceInternal( results, start, end, mins, maxs, model, brushmask, cylinder, 0, NULL, NULL, qfalse );
+}
+
+void CM_BoxTraceReadOnly( trace_t *results, const vec3_t start, const vec3_t end,
+						  const vec3_t mins, const vec3_t maxs,
+						  clipHandle_t model, int brushmask, int cylinder ) {
+	CM_BoxTraceInternal( results, start, end, mins, maxs, model, brushmask, cylinder, 0, NULL, NULL, qtrue );
 }
 
 void CM_BoxTraceEx( trace_t *results, const vec3_t start, const vec3_t end,
 					const vec3_t mins, const vec3_t maxs,
 					clipHandle_t model, int brushmask, int cylinder, int leafFlags ) {
-	CM_BoxTraceInternal( results, start, end, mins, maxs, model, brushmask, cylinder, leafFlags );
+	CM_BoxTraceInternal( results, start, end, mins, maxs, model, brushmask, cylinder, leafFlags, NULL, NULL, qfalse );
 }
 
 void CM_TransformedBoxTrace( trace_t *results, const vec3_t start, const vec3_t end,
@@ -966,6 +1059,8 @@ void CM_TransformedBoxTrace( trace_t *results, const vec3_t start, const vec3_t 
 	qboolean	rotated;
 	vec3_t		offset;
 	vec3_t		symetricSize[2];
+	sphere_t	localSphere;
+	cmRawClip_t	rawClip;
 	int			i;
 	float		halfwidth;
 	float		halfheight;
@@ -998,9 +1093,9 @@ void CM_TransformedBoxTrace( trace_t *results, const vec3_t start, const vec3_t 
 	halfwidth = symetricSize[ 1 ][ 0 ];
 	halfheight = symetricSize[ 1 ][ 2 ];
 
-	sphere.use = cylinder;
-	sphere.radius = ( halfwidth > halfheight ) ? halfheight : halfwidth;
-	t = halfheight - sphere.radius;
+	localSphere.use = cylinder ? qtrue : qfalse;
+	localSphere.radius = ( halfwidth > halfheight ) ? halfheight : halfwidth;
+	t = halfheight - localSphere.radius;
 
 	if( rotated ) {
 		AngleVectorsLeft( angles, forward, left, up );
@@ -1015,24 +1110,20 @@ void CM_TransformedBoxTrace( trace_t *results, const vec3_t start, const vec3_t 
 		end_l[ 1 ] = DotProduct( temp, left );
 		end_l[ 2 ] = DotProduct( temp, up );
 
-		sphere.offset[ 0 ] = forward[ 2 ] * t;
-		sphere.offset[ 1 ] = left[ 2 ] * t;
-		sphere.offset[ 2 ] = up[ 2 ] * t;
+		localSphere.offset[ 0 ] = forward[ 2 ] * t;
+		localSphere.offset[ 1 ] = left[ 2 ] * t;
+		localSphere.offset[ 2 ] = up[ 2 ] * t;
 	}
 	else {
-		VectorSet( sphere.offset, 0, 0, t );
+		VectorSet( localSphere.offset, 0, 0, t );
 	}
 
-	VectorCopy( start, s_clipRawStart );
-	VectorCopy( end, s_clipRawEnd );
-	VectorCopy( mins, s_clipRawMins );
-	VectorCopy( maxs, s_clipRawMaxs );
-	s_clipRawCyl   = cylinder;
-	s_clipRawValid = qtrue;
-	CM_BoxTrace( &trace, start_l, end_l, symetricSize[0], symetricSize[1], model, brushmask, cylinder );
-	s_clipRawValid = qfalse;
-
-	sphere.use = qfalse;
+	VectorCopy( start, rawClip.start );
+	VectorCopy( end, rawClip.end );
+	VectorCopy( mins, rawClip.mins );
+	VectorCopy( maxs, rawClip.maxs );
+	rawClip.cyl = cylinder;
+	CM_BoxTraceInternal( &trace, start_l, end_l, symetricSize[0], symetricSize[1], model, brushmask, cylinder, 0, &localSphere, &rawClip, qfalse );
 
 	if ( rotated && trace.fraction != 1.0 ) {
 		VectorNegate( angles, a );
@@ -1085,18 +1176,18 @@ qboolean CM_SightTraceThroughBrush( traceWork_t *tw, cbrush_t *brush )
 	startout = qfalse;
 
 	if( !( brush->contents & CONTENTS_SETCLIP ) || !tw->isPoint ) {
-		if( sphere.use ) {
+		if( tw->sphere.use ) {
 			for( i = 0; i < brush->numsides; i++ ) {
 				side = brush->sides + i;
 				plane = side->plane;
 
-				t = DotProduct( plane->normal, sphere.offset );
+				t = DotProduct( plane->normal, tw->sphere.offset );
 				if( t < 0 )
 				{
 					t = -t;
 				}
 
-				dist = t + plane->dist + sphere.radius;
+				dist = t + plane->dist + tw->sphere.radius;
 
 				d1 = DotProduct( tw->start, plane->normal ) - dist;
 				d2 = DotProduct( tw->end, plane->normal ) - dist;
@@ -1402,7 +1493,7 @@ qboolean CM_SightTraceThroughTree( traceWork_t *tw, int num, float p1f, float p2
 	return CM_SightTraceThroughTree( tw, node->children[ side ^ 1 ], midf, p2f, mid, p2 );
 }
 
-qboolean CM_BoxSightTrace( const vec3_t start, const vec3_t end, const vec3_t mins, const vec3_t maxs, clipHandle_t model, int brushmask, qboolean cylinder )
+static qboolean CM_BoxSightTraceInternal( const vec3_t start, const vec3_t end, const vec3_t mins, const vec3_t maxs, clipHandle_t model, int brushmask, qboolean cylinder, const sphere_t *inSphere )
 {
 	int			i;
 	traceWork_t	tw;
@@ -1441,19 +1532,13 @@ qboolean CM_BoxSightTrace( const vec3_t start, const vec3_t end, const vec3_t mi
 	VectorCopy( mins, tw.rawMins );
 	VectorCopy( maxs, tw.rawMaxs );
 	tw.rawCyl = cylinder;
-	if ( s_clipRawValid ) {
-		VectorCopy( s_clipRawStart, tw.rawStart );
-		VectorCopy( s_clipRawEnd, tw.rawEnd );
-		VectorCopy( s_clipRawMins, tw.rawMins );
-		VectorCopy( s_clipRawMaxs, tw.rawMaxs );
-		tw.rawCyl = s_clipRawCyl;
-	}
 
-	if( cylinder && !sphere.use )
-	{
-		sphere.use = qtrue;
-		sphere.radius = ( tw.size[ 1 ][ 0 ] > tw.size[ 1 ][ 2 ] ) ? tw.size[ 1 ][ 2 ] : tw.size[ 1 ][ 0 ];
-		VectorSet( sphere.offset, 0, 0, tw.size[ 1 ][ 2 ] - sphere.radius );
+	if ( inSphere && inSphere->use ) {
+		tw.sphere = *inSphere;
+	} else if ( cylinder ) {
+		tw.sphere.use = qtrue;
+		tw.sphere.radius = ( tw.size[ 1 ][ 0 ] > tw.size[ 1 ][ 2 ] ) ? tw.size[ 1 ][ 2 ] : tw.size[ 1 ][ 0 ];
+		VectorSet( tw.sphere.offset, 0, 0, tw.size[ 1 ][ 2 ] - tw.sphere.radius );
 	}
 	tw.maxOffset = tw.size[ 1 ][ 0 ] + tw.size[ 1 ][ 1 ] + tw.size[ 1 ][ 2 ];
 
@@ -1529,9 +1614,12 @@ qboolean CM_BoxSightTrace( const vec3_t start, const vec3_t end, const vec3_t mi
 		}
 	}
 
-	sphere.use = qfalse;
-
 	return bPassed;
+}
+
+qboolean CM_BoxSightTrace( const vec3_t start, const vec3_t end, const vec3_t mins, const vec3_t maxs, clipHandle_t model, int brushmask, qboolean cylinder )
+{
+	return CM_BoxSightTraceInternal( start, end, mins, maxs, model, brushmask, cylinder, NULL );
 }
 
 qboolean CM_TransformedBoxSightTrace( const vec3_t start, const vec3_t end, const vec3_t mins, const vec3_t maxs, clipHandle_t model, int brushmask, const vec3_t origin, const vec3_t angles, qboolean cylinder )
@@ -1542,6 +1630,7 @@ qboolean CM_TransformedBoxSightTrace( const vec3_t start, const vec3_t end, cons
 	qboolean	rotated;
 	vec3_t		offset;
 	vec3_t		symetricSize[ 2 ];
+	sphere_t	localSphere;
 	int			i;
 	float		halfwidth;
 	float		halfheight;
@@ -1568,9 +1657,9 @@ qboolean CM_TransformedBoxSightTrace( const vec3_t start, const vec3_t end, cons
 	halfwidth = symetricSize[ 1 ][ 0 ];
 	halfheight = symetricSize[ 1 ][ 2 ];
 
-	sphere.use = cylinder;
-	sphere.radius = ( halfwidth > halfheight ) ? halfheight : halfwidth;
-	t = halfheight - sphere.radius;
+	localSphere.use = cylinder;
+	localSphere.radius = ( halfwidth > halfheight ) ? halfheight : halfwidth;
+	t = halfheight - localSphere.radius;
 
 	if( rotated ) {
 		AngleVectorsLeft( angles, forward, left, up );
@@ -1585,13 +1674,13 @@ qboolean CM_TransformedBoxSightTrace( const vec3_t start, const vec3_t end, cons
 		end_l[ 1 ] = DotProduct( temp, left );
 		end_l[ 2 ] = DotProduct( temp, up );
 
-		sphere.offset[ 0 ] = forward[ 2 ] * t;
-		sphere.offset[ 1 ] = left[ 2 ] * t;
-		sphere.offset[ 2 ] = up[ 2 ] * t;
+		localSphere.offset[ 0 ] = forward[ 2 ] * t;
+		localSphere.offset[ 1 ] = left[ 2 ] * t;
+		localSphere.offset[ 2 ] = up[ 2 ] * t;
 	}
 	else {
-		VectorSet( sphere.offset, 0, 0, t );
+		VectorSet( localSphere.offset, 0, 0, t );
 	}
 
-	return CM_BoxSightTrace( start_l, end_l, symetricSize[ 0 ], symetricSize[ 1 ], model, brushmask, cylinder );
+	return CM_BoxSightTraceInternal( start_l, end_l, symetricSize[ 0 ], symetricSize[ 1 ], model, brushmask, cylinder, &localSphere );
 }

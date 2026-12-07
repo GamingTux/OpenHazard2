@@ -109,7 +109,7 @@ void MSG_WriteBits( msg_t *msg, int value, int bits ) {
 		} else {
 			int	r;
 
-			r = 1 << (bits-1);
+			r = 1 << (-bits - 1);
 
 			if ( value >  r - 1 || value < -r ) {
 				overflows++;
@@ -167,6 +167,7 @@ int MSG_ReadBits( msg_t *msg, int bits ) {
 	int			get;
 	qboolean	sgn;
 	int			i, nbits;
+	int			origBits;
 
 	value = 0;
 
@@ -176,8 +177,22 @@ int MSG_ReadBits( msg_t *msg, int bits ) {
 	} else {
 		sgn = qfalse;
 	}
+	origBits = bits;
+
+	if ( bits <= 0 || bits > 32 ) {
+		msg->readcount = (int)msg->cursize + 1;
+		return 0;
+	}
 
 	if (msg->oob) {
+		size_t need = (size_t)(bits >> 3);
+		if ( bits != 8 && bits != 16 && bits != 32 ) {
+			Com_Error(ERR_DROP, "can't read %d bits", bits);
+		}
+		if ( msg->readcount < 0 || (size_t)msg->readcount + need > msg->cursize ) {
+			msg->readcount = (int)msg->cursize + 1;
+			return 0;
+		}
 		if (bits == 8)
 		{
 			value = msg->data[msg->readcount];
@@ -199,12 +214,15 @@ int MSG_ReadBits( msg_t *msg, int bits ) {
 			msg->readcount += 4;
 			msg->bit += 32;
 		}
-		else
-			Com_Error(ERR_DROP, "can't read %d bits", bits);
 	} else {
+		int maxBits = (int)(msg->cursize * 8);
 		nbits = 0;
 		if (bits&7) {
 			nbits = bits&7;
+			if ( msg->bit < 0 || msg->bit + nbits > maxBits ) {
+				msg->readcount = (int)msg->cursize + 1;
+				return 0;
+			}
 			for(i=0;i<nbits;i++) {
 				value |= (Huff_getBit(msg->data, &msg->bit)<<i);
 			}
@@ -212,16 +230,19 @@ int MSG_ReadBits( msg_t *msg, int bits ) {
 		}
 		if (bits) {
 			for(i=0;i<bits;i+=8) {
-				Huff_offsetReceive (msgHuff.decompressor.tree, &get, msg->data, &msg->bit);
+				if ( !Huff_offsetReceiveBounded (msgHuff.decompressor.tree, &get, msg->data, &msg->bit, maxBits) ) {
+					msg->readcount = (int)msg->cursize + 1;
+					return 0;
+				}
 				value |= (get<<(i+nbits));
 			}
 		}
 		msg->readcount = (msg->bit>>3)+1;
 	}
 
-	if (sgn) {
-		if ( value & ( 1 << ( bits - 1 ) ) ) {
-			value |= ~(((unsigned int)1 << bits) - 1);
+	if (sgn && origBits < 32) {
+		if ( value & ( 1u << ( origBits - 1 ) ) ) {
+			value |= (int)(~((1u << origBits) - 1u));
 		}
 	}
 

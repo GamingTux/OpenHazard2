@@ -197,7 +197,11 @@ int BotImport_AvailableMemory(void)
 
 void *BotImport_HunkAlloc(int size)
 {
-    return Hunk_Alloc(size, h_high);
+    void *ptr = Z_TagMalloc(size, TAG_BOTLIB);
+    if (ptr && size > 0) {
+        memset(ptr, 0, (size_t)size);
+    }
+    return ptr;
 }
 
 
@@ -387,10 +391,14 @@ int SV_BotLibSetup(void)
 
 int SV_BotLibShutdown(void)
 {
+    int ret;
+
     if (!botlib_export) {
         return BLERR_LIBRARYNOTSETUP;
     }
-    return botlib_export->BotLibShutdown();
+    ret = botlib_export->BotLibShutdown();
+    Z_FreeTags(TAG_BOTLIB);
+    return ret;
 }
 
 int SV_BotLibVarSet(char *var_name, char *value)

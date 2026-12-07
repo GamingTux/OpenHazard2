@@ -371,6 +371,8 @@ const char	*NET_AdrToString (netadr_t a)
 		Com_sprintf (s, sizeof(s), "loopback");
 	else if (a.type == NA_BOT)
 		Com_sprintf (s, sizeof(s), "bot");
+	else if (a.type == NA_BROADCAST)
+		Com_sprintf (s, sizeof(s), "255.255.255.255");
 	else if (a.type == NA_IP)
 	{
 		struct sockaddr_storage sadr;
@@ -379,6 +381,8 @@ const char	*NET_AdrToString (netadr_t a)
 		NetadrToSockadr(&a, (struct sockaddr *) &sadr);
 		Sys_SockaddrToString(s, sizeof(s), (struct sockaddr *) &sadr);
 	}
+	else
+		Com_sprintf (s, sizeof(s), "bad");
 
 	return s;
 }
@@ -391,8 +395,12 @@ const char	*NET_AdrToStringwPort (netadr_t a)
 		Com_sprintf (s, sizeof(s), "loopback");
 	else if (a.type == NA_BOT)
 		Com_sprintf (s, sizeof(s), "bot");
+	else if (a.type == NA_BROADCAST)
+		Com_sprintf (s, sizeof(s), "255.255.255.255:%hu", ntohs(a.port));
 	else if(a.type == NA_IP)
 		Com_sprintf(s, sizeof(s), "%s:%hu", NET_AdrToString(a), ntohs(a.port));
+	else
+		Com_sprintf (s, sizeof(s), "bad");
 
 	return s;
 }
@@ -708,7 +716,7 @@ void NET_OpenSocks( int port ) {
 	struct hostent		*h;
 	int					len;
 	qboolean			rfc1929;
-	unsigned char		buf[64] = { 0 };
+	unsigned char		buf[520] = { 0 };
 
 	usingSocks = qfalse;
 
@@ -722,11 +730,11 @@ void NET_OpenSocks( int port ) {
 	h = gethostbyname( net_socksServer->string );
 	if ( h == NULL ) {
 		Com_Printf( "WARNING: NET_OpenSocks: gethostbyname: %s\n", NET_ErrorString() );
-		return;
+		goto fail;
 	}
 	if ( h->h_addrtype != AF_INET ) {
 		Com_Printf( "WARNING: NET_OpenSocks: gethostbyname: address type was not AF_INET\n" );
-		return;
+		goto fail;
 	}
 	address.sin_family = AF_INET;
 	address.sin_addr.s_addr = *(int *)h->h_addr_list[0];
@@ -734,7 +742,7 @@ void NET_OpenSocks( int port ) {
 
 	if ( connect( socks_socket, (struct sockaddr *)&address, sizeof( address ) ) == SOCKET_ERROR ) {
 		Com_Printf( "NET_OpenSocks: connect: %s\n", NET_ErrorString() );
-		return;
+		goto fail;
 	}
 
 	if ( *net_socksUsername->string || *net_socksPassword->string ) {
@@ -755,21 +763,21 @@ void NET_OpenSocks( int port ) {
 	}
 	buf[2] = 0;		
 	if ( rfc1929 ) {
-		buf[2] = 2;		
+		buf[3] = 2;		
 	}
 	if ( send( socks_socket, (void *)buf, len, 0 ) == SOCKET_ERROR ) {
 		Com_Printf( "NET_OpenSocks: send: %s\n", NET_ErrorString() );
-		return;
+		goto fail;
 	}
 
 	len = recv( socks_socket, (void *)buf, 64, 0 );
 	if ( len == SOCKET_ERROR ) {
 		Com_Printf( "NET_OpenSocks: recv: %s\n", NET_ErrorString() );
-		return;
+		goto fail;
 	}
 	if ( len != 2 || buf[0] != 5 ) {
 		Com_Printf( "NET_OpenSocks: bad response\n" );
-		return;
+		goto fail;
 	}
 	switch( buf[1] ) {
 	case 0:	
@@ -778,43 +786,47 @@ void NET_OpenSocks( int port ) {
 		break;
 	default:
 		Com_Printf( "NET_OpenSocks: request denied\n" );
-		return;
+		goto fail;
 	}
 
 	if ( buf[1] == 2 ) {
-		int		ulen;
-		int		plen;
+		size_t	ulen;
+		size_t	plen;
 
 		ulen = strlen( net_socksUsername->string );
 		plen = strlen( net_socksPassword->string );
+		if ( ulen > 255 || plen > 255 || 3 + ulen + plen > sizeof( buf ) ) {
+			Com_Printf( "NET_OpenSocks: username or password too long\n" );
+			goto fail;
+		}
 
 		buf[0] = 1;		
-		buf[1] = ulen;
+		buf[1] = (unsigned char)ulen;
 		if ( ulen ) {
 			memcpy( &buf[2], net_socksUsername->string, ulen );
 		}
-		buf[2 + ulen] = plen;
+		buf[2 + ulen] = (unsigned char)plen;
 		if ( plen ) {
 			memcpy( &buf[3 + ulen], net_socksPassword->string, plen );
 		}
 
-		if ( send( socks_socket, (void *)buf, 3 + ulen + plen, 0 ) == SOCKET_ERROR ) {
+		if ( send( socks_socket, (void *)buf, (int)(3 + ulen + plen), 0 ) == SOCKET_ERROR ) {
 			Com_Printf( "NET_OpenSocks: send: %s\n", NET_ErrorString() );
-			return;
+			goto fail;
 		}
 
 		len = recv( socks_socket, (void *)buf, 64, 0 );
 		if ( len == SOCKET_ERROR ) {
 			Com_Printf( "NET_OpenSocks: recv: %s\n", NET_ErrorString() );
-			return;
+			goto fail;
 		}
 		if ( len != 2 || buf[0] != 1 ) {
 			Com_Printf( "NET_OpenSocks: bad response\n" );
-			return;
+			goto fail;
 		}
 		if ( buf[1] != 0 ) {
 			Com_Printf( "NET_OpenSocks: authentication failed\n" );
-			return;
+			goto fail;
 		}
 	}
 
@@ -826,25 +838,25 @@ void NET_OpenSocks( int port ) {
 	*(short *)&buf[8] = htons( (short)port );		
 	if ( send( socks_socket, (void *)buf, 10, 0 ) == SOCKET_ERROR ) {
 		Com_Printf( "NET_OpenSocks: send: %s\n", NET_ErrorString() );
-		return;
+		goto fail;
 	}
 
 	len = recv( socks_socket, (void *)buf, 64, 0 );
 	if( len == SOCKET_ERROR ) {
 		Com_Printf( "NET_OpenSocks: recv: %s\n", NET_ErrorString() );
-		return;
+		goto fail;
 	}
-	if( len < 2 || buf[0] != 5 ) {
+	if( len < 10 || buf[0] != 5 ) {
 		Com_Printf( "NET_OpenSocks: bad response\n" );
-		return;
+		goto fail;
 	}
 	if( buf[1] != 0 ) {
 		Com_Printf( "NET_OpenSocks: request denied: %i\n", buf[1] );
-		return;
+		goto fail;
 	}
 	if( buf[3] != 1 ) {
 		Com_Printf( "NET_OpenSocks: relay address is not IPV4: %i\n", buf[3] );
-		return;
+		goto fail;
 	}
 	((struct sockaddr_in *)&socksRelayAddr)->sin_family = AF_INET;
 	((struct sockaddr_in *)&socksRelayAddr)->sin_addr.s_addr = *(int *)&buf[4];
@@ -852,6 +864,11 @@ void NET_OpenSocks( int port ) {
 	memset( ((struct sockaddr_in *)&socksRelayAddr)->sin_zero, 0, 8 );
 
 	usingSocks = qtrue;
+	return;
+
+fail:
+	closesocket( socks_socket );
+	socks_socket = INVALID_SOCKET;
 }
 
 
@@ -886,7 +903,7 @@ static void NET_AddLocalAddress(char *ifname, struct sockaddr *addr, struct sock
 	}
 }
 
-#if defined(__linux__) || defined(__BSD__)
+#if defined(__linux__) || defined(__BSD__) || defined(__APPLE__)
 static void NET_GetLocalAddress(void)
 {
 	struct ifaddrs *ifap, *search;
@@ -1293,6 +1310,10 @@ qboolean Sys_GetPacket( netadr_t *net_from, msg_t *net_message )
 
 	if( ip_socket == INVALID_SOCKET )
 		return qfalse;
+#ifndef _WIN32
+	if( ip_socket < 0 || ip_socket >= FD_SETSIZE )
+		return qfalse;
+#endif
 
 	FD_ZERO( &fdr );
 	FD_SET( ip_socket, &fdr );

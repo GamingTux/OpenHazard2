@@ -99,7 +99,11 @@ static void CG_AddEntityToRadar(centity_t *cent, int selected, int type)
 
     ps = &cg.snap->ps;
 
-    archetype = cgi.CL_ConfigString(CG_CS_ARCHETYPE + cent->currentState.archeTypeIndex);
+    archetype = NULL;
+    if (cent->currentState.archeTypeIndex >= 0
+        && CG_CS_ARCHETYPE + cent->currentState.archeTypeIndex < MAX_CONFIGSTRINGS) {
+        archetype = cgi.CL_ConfigString(CG_CS_ARCHETYPE + cent->currentState.archeTypeIndex);
+    }
     if ((!archetype || !archetype[0]) && type == 0) {
         return;
     }
@@ -107,12 +111,12 @@ static void CG_AddEntityToRadar(centity_t *cent, int selected, int type)
     desc[0]   = '\0';
     itypeBuf[0] = '\0';
 
-    if (cgi.GetGameplayStringProperty) {
+    if (archetype && archetype[0] && cgi.GetGameplayStringProperty) {
         cgi.GetGameplayStringProperty(archetype, "RadarDescription", desc, sizeof(desc));
     }
     name = CG_GetStringResource(desc);
 
-    if (cgi.GetGameplayStringProperty) {
+    if (archetype && archetype[0] && cgi.GetGameplayStringProperty) {
         cgi.GetGameplayStringProperty(archetype, "InteractiveType", itypeBuf, sizeof(itypeBuf));
     }
     itype = itypeBuf;

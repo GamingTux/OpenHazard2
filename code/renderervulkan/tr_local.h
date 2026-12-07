@@ -812,6 +812,11 @@ typedef struct {
     // assigns a fresh viewParms every view, so the latch is per-view exactly as retail's
     int			terrainGlobalRun;
     float		terrainGlobalMinZ;
+
+    /* Per-view snapshots carried in the command buffer so the SMP render thread never
+       reads tr.skyRendered / tr.portalRendered concurrently with the front end. */
+    qboolean	skyRendered;
+    qboolean	portalRendered;
 } viewParms_t;
 
 
@@ -883,7 +888,7 @@ typedef struct {
 	int			dlightBits[SMP_FRAMES];	
 
 	int			baseLightingSurface;	
-	byte		*color;					
+	byte		*color[SMP_FRAMES];					
 
 	int			numPoints;		
 	int			numIndices;		
@@ -904,7 +909,7 @@ typedef struct {
 
 	float			shaderTime;		
 	int				baseLightingSurface;	
-	byte			*color;			
+	byte			*color[SMP_FRAMES];			
 
 	int				numIndexes;		
 	int				*indexes;		
@@ -1091,7 +1096,8 @@ typedef struct {
 	byte		*baseLightmapImage;		
 	int			*baseLightmapFrame;		
 	byte		*baseLightingVerts;		
-	byte		*baseLightingVertsWork;	
+	byte		*baseLightingVertsWork[SMP_FRAMES];	
+	int			*baseLightingVertFrame[SMP_FRAMES];
 	byte		*contLightingVerts;		
 	int			numBaseLightingSurfs;	
 	baseLightingSurf_t	*baseLightingSurfs;		
@@ -1469,6 +1475,8 @@ extern cvar_t	*r_ext_multisample;
 extern cvar_t	*r_ext_alpha_to_coverage;
 
 int			R_WorldPointCluster( const vec3_t p );
+mnode_t		*R_WorldPointLeaf( const vec3_t p );
+void		RB_DirectFx_Reset( void );
 void		RB_DirectFx_RenderWorld3D( void );
 void		RB_DirectFx_RenderOverlay( void );
 void		VK_DepthState( qboolean test, qboolean write );

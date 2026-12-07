@@ -360,11 +360,15 @@ static void R_CalcSurfLightmap( msurface_t *surf, baseLightingSurf_t *bls ) {
 	}
 }
 
-static void R_CalcSurfLightVerts( msurface_t *surf, baseLightingSurf_t *bls,
+static void R_CalcSurfLightVerts( msurface_t *surf, baseLightingSurf_t *bls, int blsIndex,
 	srfSurfaceFace_t *face, srfTriangles_t *tris ) {
 	world_t				*world = tr.world;
 	int					i, j, k;
 	int					found_group, updated, count;
+	int					slot = tr.smpFrame;
+	byte				*workBuf;
+	int					*slotFramePtr;
+	int					lastSlotFrame;
 	int					src, dst;
 	int					v[3];
 	int					inlineColor;
@@ -372,6 +376,18 @@ static void R_CalcSurfLightVerts( msurface_t *surf, baseLightingSurf_t *bls,
 	lightingVertSurf_t	*lvs;
 
 	(void)surf;
+
+	if ( slot < 0 || slot >= SMP_FRAMES ) {
+		slot = 0;
+	}
+	workBuf = world->baseLightingVertsWork[slot];
+	if ( !workBuf || !world->baseLightingVerts ) {
+		return;
+	}
+	slotFramePtr = ( world->baseLightingVertFrame[slot] && blsIndex >= 0 && blsIndex < world->numBaseLightingSurfs )
+				   ? &world->baseLightingVertFrame[slot][blsIndex]
+				   : &bls->lastUpdatedFrame;
+	lastSlotFrame = *slotFramePtr;
 
 	found_group = 0;
 	updated = 0;
@@ -382,7 +398,7 @@ static void R_CalcSurfLightVerts( msurface_t *surf, baseLightingSurf_t *bls,
 			continue;
 		}
 		found_group = 1;
-		if ( tr.refdef.lightGroupFrame[ lvs->lightGroupNum ] >= bls->lastUpdatedFrame ) {
+		if ( tr.refdef.lightGroupFrame[ lvs->lightGroupNum ] >= lastSlotFrame ) {
 			updated = 1;
 			break;
 		}
@@ -391,10 +407,10 @@ static void R_CalcSurfLightVerts( msurface_t *surf, baseLightingSurf_t *bls,
 	count = 0;
 	if ( found_group ) {
 		if ( face ) {
-			face->color = world->baseLightingVertsWork + 3 * bls->baseLightingVerts;
+			face->color[slot] = workBuf + 3 * bls->baseLightingVerts;
 			count = face->numPoints;
 		} else if ( tris ) {
-			tris->color = world->baseLightingVertsWork + 3 * bls->baseLightingVerts;
+			tris->color[slot] = workBuf + 3 * bls->baseLightingVerts;
 			count = tris->numVerts;
 		}
 	}
@@ -403,9 +419,10 @@ static void R_CalcSurfLightVerts( msurface_t *surf, baseLightingSurf_t *bls,
 		return;
 	}
 
+	*slotFramePtr = tr.frameCount;
 	bls->lastUpdatedFrame = tr.frameCount;
 
-	Com_Memcpy( world->baseLightingVertsWork + 3 * bls->baseLightingVerts,
+	Com_Memcpy( workBuf + 3 * bls->baseLightingVerts,
 		world->baseLightingVerts + 3 * bls->baseLightingVerts, 3 * count );
 
 	for ( i = 0; i < bls->numLightingVertSurfaces; i++ ) {
@@ -425,7 +442,7 @@ static void R_CalcSurfLightVerts( msurface_t *surf, baseLightingSurf_t *bls,
 		for ( j = 0; j < count; j++ ) {
 			for ( k = 0; k < 3; k++ ) {
 				int c = inlineColor ? lvs->color[k] : world->contLightingVerts[ src ];
-				int d = world->baseLightingVertsWork[ dst ];
+				int d = workBuf[ dst ];
 
 				if ( !inlineColor ) {
 					src++;
@@ -442,18 +459,18 @@ static void R_CalcSurfLightVerts( msurface_t *surf, baseLightingSurf_t *bls,
 				v[2] = 255 * v[2] / max;
 			}
 
-			world->baseLightingVertsWork[ dst - 3 ] = v[0];
-			world->baseLightingVertsWork[ dst - 2 ] = v[1];
-			world->baseLightingVertsWork[ dst - 1 ] = v[2];
+			workBuf[ dst - 3 ] = v[0];
+			workBuf[ dst - 2 ] = v[1];
+			workBuf[ dst - 1 ] = v[2];
 		}
 	}
 }
 
 void R_CalcSurfLighting( msurface_t *surf ) {
 	world_t				*world;
-	int					*v5;
+	surfaceType_t		surfType;
 	int					v2;
-	int					v6;
+	int					slot = tr.smpFrame;
 	srfSurfaceFace_t	*v3 = NULL;
 	srfTriangles_t		*v4 = NULL;
 	baseLightingSurf_t	*bls;
@@ -462,30 +479,30 @@ void R_CalcSurfLighting( msurface_t *surf ) {
 	if ( !world || !world->numBaseLightingSurfs ) {
 		return;
 	}
-
-	v5 = (int *)surf->data;
-	v6 = v5[0];
-	v2 = -1;
-
-	if ( v6 == SF_GRID ) {
-		v2 = v5[18];			
-	} else if ( v6 >= 3 ) {
-		if ( v6 < 5 ) {			
-			v2 = v5[14];		
-			v4 = (srfTriangles_t *)v5;
-			v4->color = NULL;
-		}
-	} else if ( v6 >= 2 ) {		
-		v2 = v5[8];				
-		v3 = (srfSurfaceFace_t *)v5;
-		v3->color = NULL;
+	if ( slot < 0 || slot >= SMP_FRAMES ) {
+		slot = 0;
 	}
 
-	if ( v2 == -1 ) {
+	surfType = *surf->data;
+	v2 = -1;
+
+	if ( surfType == SF_GRID ) {
+		v2 = ( (srfGridMesh_t *)surf->data )->baseLightingSurface;
+	} else if ( surfType == SF_TRIANGLES || surfType == SF_TERRAIN ) {
+		v4 = (srfTriangles_t *)surf->data;
+		v2 = v4->baseLightingSurface;
+		v4->color[slot] = NULL;
+	} else if ( surfType == SF_FACE ) {
+		v3 = (srfSurfaceFace_t *)surf->data;
+		v2 = v3->baseLightingSurface;
+		v3->color[slot] = NULL;
+	}
+
+	if ( v2 < 0 || v2 >= world->numBaseLightingSurfs ) {
 		return;
 	}
 
-	bls = (baseLightingSurf_t *)( (byte *)world->baseLightingSurfs + 44 * v2 );
+	bls = &world->baseLightingSurfs[v2];
 
 	if ( bls->baseLightmapNum != -1 ) {
 		R_CalcSurfLightmap( surf, bls );
@@ -499,7 +516,7 @@ void R_CalcSurfLighting( msurface_t *surf ) {
 		return;
 	}
 
-	R_CalcSurfLightVerts( surf, bls, v3, v4 );
+	R_CalcSurfLightVerts( surf, bls, v2, v3, v4 );
 }
 
 void R_ClearDynamicLightmaps( void ) {

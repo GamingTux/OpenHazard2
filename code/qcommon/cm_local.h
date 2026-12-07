@@ -185,6 +185,12 @@ typedef struct traceWork_s {
 	float		radius;
 	int			contents;	
 	qboolean	isPoint;	
+	sphere_t	sphere;
+	qboolean	readOnly;
+	int			*visitedBrushes;
+	int			*numVisitedBrushes;
+	int			*visitedSurfs;
+	int			*numVisitedSurfs;
 	trace_t		trace;		
 } traceWork_t;
 
@@ -208,7 +214,6 @@ extern	cvar_t		*cm_noAreas;
 extern	cvar_t		*cm_noCurves;
 extern	cvar_t		*cm_playerCurveClip;
 extern	cvar_t		*cm_terrainCollision;
-extern	sphere_t	sphere;
 
 
 int CM_BoxBrushes( const vec3_t mins, const vec3_t maxs, cbrush_t **list, int listsize );

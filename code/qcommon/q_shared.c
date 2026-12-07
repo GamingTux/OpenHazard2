@@ -1427,8 +1427,16 @@ void Swap_Init(void)
 const char *va( const char *format, ... )
 {
 	va_list		argptr;
-	static char		string[ 2 ][ 16384 ];	
-	static int		index = 0;
+#if defined(_MSC_VER)
+	static __declspec(thread) char	string[ 2 ][ 16384 ];
+	static __declspec(thread) int	index = 0;
+#elif defined(__cplusplus)
+	static thread_local char		string[ 2 ][ 16384 ];
+	static thread_local int			index = 0;
+#else
+	static _Thread_local char		string[ 2 ][ 16384 ];
+	static _Thread_local int		index = 0;
+#endif
 	char	*buf;
 
 	buf = string[ index & 1 ];

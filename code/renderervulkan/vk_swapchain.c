@@ -205,9 +205,6 @@ qboolean VK_Swapchain_Plan( vkSwapchainPlan_t *plan, int windowWidth, int window
 	}
 
 	plan->usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-	if ( caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT ) {
-		plan->usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-	}
 
 	if ( caps.currentExtent.width != 0xFFFFFFFFu && caps.currentExtent.height != 0xFFFFFFFFu ) {
 		plan->extent = caps.currentExtent;
@@ -230,11 +227,11 @@ qboolean VK_Swapchain_Plan( vkSwapchainPlan_t *plan, int windowWidth, int window
 
 	plan->imageCount = caps.minImageCount + 1;
 	plan->minImageCount = caps.minImageCount;
-	if ( caps.maxImageCount > 0 && plan->imageCount > caps.maxImageCount ) {
-		plan->imageCount = caps.maxImageCount;
-	}
 	if ( plan->imageCount < VK_FRAMES_IN_FLIGHT ) {
 		plan->imageCount = VK_FRAMES_IN_FLIGHT;
+	}
+	if ( caps.maxImageCount > 0 && plan->imageCount > caps.maxImageCount ) {
+		plan->imageCount = caps.maxImageCount;
 	}
 
 	plan->currentTransform = caps.currentTransform;
@@ -242,7 +239,17 @@ qboolean VK_Swapchain_Plan( vkSwapchainPlan_t *plan, int windowWidth, int window
 	plan->currentExtent = caps.currentExtent;
 
 	plan->preTransform = caps.currentTransform;
-	plan->compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+	if ( caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ) {
+		plan->compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+	} else if ( caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR ) {
+		plan->compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+	} else if ( caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR ) {
+		plan->compositeAlpha = VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+	} else if ( caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR ) {
+		plan->compositeAlpha = VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;
+	} else {
+		plan->compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+	}
 
 	if ( !VK_FormatSupported( vk.physicalDevice, plan->format.format ) ) {
 		VK_Guard_Hit( VK_GSITE_SWAPCHAIN_CREATE, "format lacks color-attachment support",
@@ -250,7 +257,7 @@ qboolean VK_Swapchain_Plan( vkSwapchainPlan_t *plan, int windowWidth, int window
 		return qfalse;
 	}
 
-	{
+	if ( caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT ) {
 		VkFormatProperties props;
 		memset( &props, 0, sizeof( props ) );
 		qvk.GetPhysicalDeviceFormatProperties( vk.physicalDevice, plan->format.format, &props );
@@ -295,6 +302,7 @@ qboolean VK_Swapchain_CreateViews( void )
 qboolean VK_Swapchain_Create( const vkSwapchainPlan_t *plan )
 {
 	VkSwapchainCreateInfoKHR createInfo;
+	uint32_t queueFamilyIndices[2];
 	VkResult result;
 
 	memset( &createInfo, 0, sizeof( createInfo ) );
@@ -306,7 +314,15 @@ qboolean VK_Swapchain_Create( const vkSwapchainPlan_t *plan )
 	createInfo.imageExtent = plan->extent;
 	createInfo.imageArrayLayers = 1;
 	createInfo.imageUsage = plan->usage;
-	createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	if ( vk.presentFamily != VK_QUEUE_FAMILY_IGNORED && vk.graphicsFamily != vk.presentFamily ) {
+		queueFamilyIndices[0] = vk.graphicsFamily;
+		queueFamilyIndices[1] = vk.presentFamily;
+		createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
+		createInfo.queueFamilyIndexCount = 2;
+		createInfo.pQueueFamilyIndices = queueFamilyIndices;
+	} else {
+		createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	}
 	createInfo.preTransform = plan->preTransform;
 	createInfo.compositeAlpha = plan->compositeAlpha;
 	createInfo.presentMode = plan->presentMode;
@@ -339,6 +355,7 @@ qboolean VK_Swapchain_Create( const vkSwapchainPlan_t *plan )
 	vk.swapchainViews = (VkImageView *)calloc( vk.swapchainImageCount, sizeof( VkImageView ) );
 	if ( !vk.swapchainImages || !vk.swapchainViews ) {
 		VK_Guard_Hit( VK_GSITE_SWAPCHAIN_CREATE, "image array alloc", VK_ERROR_OUT_OF_HOST_MEMORY );
+		VK_Swapchain_Destroy();
 		return qfalse;
 	}
 
@@ -354,6 +371,7 @@ qboolean VK_Swapchain_Create( const vkSwapchainPlan_t *plan )
 	R_FrameStats_Reset();
 
 	if ( !VK_Swapchain_CreateViews() ) {
+		VK_Swapchain_Destroy();
 		return qfalse;
 	}
 
@@ -523,10 +541,11 @@ qboolean VK_Swapchain_ReadPixels( uint32_t imageIndex, unsigned char *out, size_
 	barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 	barrier.subresourceRange.levelCount = 1;
 	barrier.subresourceRange.layerCount = 1;
-	barrier.srcAccessMask = 0;
+	barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 	barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
 
-	qvk.CmdPipelineBarrier( cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+	qvk.CmdPipelineBarrier( cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+							VK_PIPELINE_STAGE_TRANSFER_BIT,
 							0, 0, NULL, 0, NULL, 1, &barrier );
 
 	memset( &copyRegion, 0, sizeof( copyRegion ) );
@@ -554,7 +573,8 @@ qboolean VK_Swapchain_ReadPixels( uint32_t imageIndex, unsigned char *out, size_
 	barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
 	barrier.dstAccessMask = 0;
 
-	qvk.CmdPipelineBarrier( cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+	qvk.CmdPipelineBarrier( cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+							VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
 							0, 0, NULL, 0, NULL, 1, &barrier );
 
 	if ( !VK_Guard_Result( VK_GSITE_SYNC, qvk.EndCommandBuffer( cmd ), "readback vkEndCommandBuffer" ) ) {

@@ -526,6 +526,7 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 #endif
 		{
 			Com_WPrintf("$$ServerDidntHaveCD$$\n");
+			com_errorEntered = qfalse;
 		}
 		longjmp (abortframe, -1);
 	default:
@@ -1268,7 +1269,7 @@ void Com_AppendCDKey( const char *filename ) {
 	FS_FCloseFile( f );
 
 	if (CL_CDKeyValidate(buffer, NULL)) {
-		strcat( &cl_cdkey[16], buffer );
+		Q_strncpyz( &cl_cdkey[16], buffer, 17 );
 	} else {
 		Com_Memset( &cl_cdkey[16], '\0', 17 );
 	}
@@ -1445,9 +1446,7 @@ void Com_Init( char *commandLine ) {
 
 	if( strlen( config->string ) > 1 )
 	{
-		size_t len = strlen( config->string );
-
-		Q_strncpyz( configname, config->string, len >= sizeof( configname ) ? sizeof( configname ) : len );
+		Q_strncpyz( configname, config->string, sizeof( configname ) );
 		COM_StripExtension( configname, configname, sizeof( configname ) );
 		Q_strcat( configname, sizeof( configname ), ".cfg" );
 		SaveRegistryInfo( 1, "config", configname, sizeof( configname ) );
@@ -1516,8 +1515,7 @@ void Com_Init( char *commandLine ) {
 		Cbuf_Execute( 0 );
 		cvar_inSeed = qfalse;
 		Cvar_Set( "port_defaultsSeed", XSTRING( PORT_DEFAULTS_SEED ) );
-
-		Com_WriteConfigToFile( EF2_CONFIG_FILE );
+		cvar_modifiedFlags |= CVAR_ARCHIVE;
 	}
 
 	/* No config row may leave the engine bindless: every gameplay button and every
@@ -2151,6 +2149,7 @@ void Com_Frame( void ) {
 	}
 
 	if (fps->integer) {
+		static qboolean fpsInitialized = qfalse;
 		fps_time_t fpstime;
 
 #ifdef __cplusplus
@@ -2159,11 +2158,15 @@ void Com_Frame( void ) {
 		fpstime = Sys_Milliseconds();
 #endif
 
-
-		fpstotal = (fpstime - fpslasttime) + (fpstotal - fpstimes[fpsindex]);
-		fpstimes[fpsindex] = fpstime - fpslasttime;
-		fpsindex = (fpsindex + 1) % MAX_FPS_TIMES;
-		fpslasttime = fpstime;
+		if ( !fpsInitialized ) {
+			fpslasttime = fpstime;
+			fpsInitialized = qtrue;
+		} else {
+			fpstotal = (fpstime - fpslasttime) + (fpstotal - fpstimes[fpsindex]);
+			fpstimes[fpsindex] = fpstime - fpslasttime;
+			fpsindex = (fpsindex + 1) % MAX_FPS_TIMES;
+			fpslasttime = fpstime;
+		}
 
 #ifdef __cplusplus
 		if (fpstotal.count()) {
@@ -2374,16 +2377,22 @@ void Com_WipeSavegame( const char *savename, qboolean deep )
 
 	/* retail closes with FS_DeleteDir; the ssb walk misses anything else, so
 	   sweep the rest before taking the directory itself. */
-	list = FS_ListFiles( Com_GetArchiveFileName( savename, NULL, NULL, qfalse ), NULL, qfalse, &numfiles );
-	for ( i = 0; list && i < numfiles; i++ ) {
-		FS_Remove_HomeData( Com_GetArchiveFileName( savename, list[ i ], NULL, qfalse ) );
-	}
+	{
+		char folder[ 256 ];
+		char filepath[ 512 ];
+		Q_strncpyz( folder, Com_GetArchiveSlotFolder( savename ), sizeof( folder ) );
+		list = FS_ListFiles( folder, NULL, qfalse, &numfiles );
+		for ( i = 0; list && i < numfiles; i++ ) {
+			Com_sprintf( filepath, sizeof( filepath ), "%s/%s", folder, list[ i ] );
+			FS_Remove_HomeData( filepath );
+		}
 
-	if ( list ) {
-		FS_FreeFileList( list );
-	}
+		if ( list ) {
+			FS_FreeFileList( list );
+		}
 
-	FS_RemoveDir_HomeData( Com_GetArchiveFileName( savename, NULL, NULL, qfalse ) );
+		FS_RemoveDir_HomeData( folder );
+	}
 
 }
 
@@ -2391,7 +2400,7 @@ qboolean Com_ShiftedStrStr(const char* shifted, const char* name, int offset) {
 	char string[1024];
 	int i;
 
-	for (i = 0; name[i]; i++) {
+	for (i = 0; name[i] && i < (int)sizeof(string) - 1; i++) {
 		string[i] = name[i] - offset;
 	}
 	string[i] = 0;

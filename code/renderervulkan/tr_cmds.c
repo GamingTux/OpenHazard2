@@ -49,6 +49,12 @@ root, for more details.
 
 #include "tr_local.h"
 
+#ifdef USE_INTERNAL_SDL_HEADERS
+#	include "SDL_atomic.h"
+#else
+#	include <SDL_atomic.h>
+#endif
+
 #include <string.h>
 
 /* The frame's recorded commands, per slot.  Capacity grows: a widget-heavy
@@ -156,37 +162,46 @@ static qboolean			rb_inlineFallback;
 /* walk time, accumulated by whichever thread walked: backEnd.backEndMsec was only ever zeroed and read, so the fps row's be= was
    always 0.  Written on the walk thread and drained once per row (a benign race for a five second window); microseconds, because an
    integer-millisecond total left a quantisation error a residual cannot be read through. */
-static volatile long long	rb_walkUsec;
+static SDL_SpinLock			rb_walkUsecLock = 0;
+static long long			rb_walkUsec;
 /* the same total, frame-scoped: RE_EndFrame hands it to Com_Frame's [SMP:frame]
    row, whose renderBack= read backEnd.backEndMsec and so was always 0.  Draining
    it here keeps the fps row's own window total intact.  Mirrors the GLES3 twin's
    RB_FrameBackEndMsec/RB_FrameBackEndReset, so both back ends report the same
    quantity and a backend comparison reads two live numbers, not one live and
    one dead. */
-static volatile long long	rb_walkFrameUsec;
+static long long			rb_walkFrameUsec;
 
 cvar_t *r_smp;
 
 static void RB_WalkUsecAdd( long long usec )
 {
-	rb_walkUsec     += usec;
+	SDL_AtomicLock( &rb_walkUsecLock );
+	rb_walkUsec      += usec;
 	rb_walkFrameUsec += usec;
+	SDL_AtomicUnlock( &rb_walkUsecLock );
 }
 
 int RB_WalkMsec( void )
 {
-	long long usec = rb_walkUsec;
+	long long usec;
 
+	SDL_AtomicLock( &rb_walkUsecLock );
+	usec = rb_walkUsec;
 	rb_walkUsec = 0;
+	SDL_AtomicUnlock( &rb_walkUsecLock );
 
 	return (int)( usec / 1000 );
 }
 
 long long RB_WalkUsec64( void )
 {
-	long long usec = rb_walkUsec;
+	long long usec;
 
+	SDL_AtomicLock( &rb_walkUsecLock );
+	usec = rb_walkUsec;
 	rb_walkUsec = 0;
+	SDL_AtomicUnlock( &rb_walkUsecLock );
 
 	return usec;
 }
@@ -194,9 +209,12 @@ long long RB_WalkUsec64( void )
 /* the frame's own walk total, read and cleared at the frame boundary */
 long long RB_WalkFrameUsec64( void )
 {
-	long long usec = rb_walkFrameUsec;
+	long long usec;
 
+	SDL_AtomicLock( &rb_walkUsecLock );
+	usec = rb_walkFrameUsec;
 	rb_walkFrameUsec = 0;
+	SDL_AtomicUnlock( &rb_walkUsecLock );
 
 	return usec;
 }

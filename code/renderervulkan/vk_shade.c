@@ -1298,7 +1298,7 @@ VkResult VK_Sync_WaitForFences( VkFence fence, VkBool32 waitAll, const char *sit
 
 VkResult VK_Sync_DeviceWaitIdle( const char *site, const char *why )
 {
-	VkResult result = qvk.DeviceWaitIdle( vk.device );
+	VkResult result = VK_Device_WaitIdle();
 
 	if ( result != VK_SUCCESS ) {
 		VK_Guard_Hit( VK_GSITE_DEVICE, why ? why : site, result );
@@ -2498,10 +2498,12 @@ typedef struct {
 	   it was written after the last create/destroy -- otherwise the set names a
 	   view whose image is gone and the draw samples freed memory: black. */
 	unsigned				gen;
+	int						lastFrame;
 } vkShadeSetKey_t;
 
 static vkShadeSetKey_t			vk_shadeSetKeys[VK_SHADE_SETS];
 static int						VK_Shade_CommandBufferSlot( void );
+static void						VK_Shade_DeferClear( void );
 
 qboolean VK_Shade_Descriptors_Init( void )
 {
@@ -2624,52 +2626,63 @@ qboolean VK_Shade_Descriptors_Init( void )
 	return qtrue;
 }
 
-void VK_Shade_Descriptors_Shutdown( void )
+void VK_Shade_ResetSets( void )
+{
+	vk_numShadeSets = 0;
+	memset( vk_shadeSets, 0, sizeof( vk_shadeSets ) );
+	memset( vk_shadeSetKeys, 0, sizeof( vk_shadeSetKeys ) );
+	memset( vk_shadeSetHash, 0, sizeof( vk_shadeSetHash ) );
+}
+
+void VK_Shade_ResetPipelines( void )
 {
 	int i;
 
-	for ( i = 0; i < VK_FRAMES_IN_FLIGHT; i++ ) {
-		if ( vk_shadeUboMapped[i] ) {
-			qvk.UnmapMemory( vk.device, vk_shadeUboMemory[i] );
-			vk_shadeUboMapped[i] = NULL;
-		}
-		if ( vk_shadeUboMemory[i] != VK_NULL_HANDLE ) {
-			qvk.FreeMemory( vk.device, vk_shadeUboMemory[i], NULL );
-			vk_shadeUboMemory[i] = VK_NULL_HANDLE;
-		}
-		if ( vk_shadeUbo[i] != VK_NULL_HANDLE ) {
-			qvk.DestroyBuffer( vk.device, vk_shadeUbo[i], NULL );
-			vk_shadeUbo[i] = VK_NULL_HANDLE;
-		}
-	}
-	if ( vk_shadeLayout != VK_NULL_HANDLE ) {
-		qvk.DestroyPipelineLayout( vk.device, vk_shadeLayout, NULL );
-		vk_shadeLayout = VK_NULL_HANDLE;
-	}
-	if ( vk_shadeSetLayout != VK_NULL_HANDLE ) {
-		qvk.DestroyDescriptorSetLayout( vk.device, vk_shadeSetLayout, NULL );
-		vk_shadeSetLayout = VK_NULL_HANDLE;
-	}
-	/* the pipelines bind this layout, so they go first: leaving them live into vkDestroyDevice is the leak validation names */
-	for ( i = 0; i < vk_numShadePipelines; i++ ) {
-		if ( vk_shadePipelines[i].used && vk_shadePipelines[i].pipeline != VK_NULL_HANDLE ) {
-			qvk.DestroyPipeline( vk.device, vk_shadePipelines[i].pipeline, NULL );
+	if ( vk.device != VK_NULL_HANDLE ) {
+		for ( i = 0; i < vk_numShadePipelines; i++ ) {
+			if ( vk_shadePipelines[i].used && vk_shadePipelines[i].pipeline != VK_NULL_HANDLE && qvk.DestroyPipeline ) {
+				qvk.DestroyPipeline( vk.device, vk_shadePipelines[i].pipeline, NULL );
+			}
 			vk_shadePipelines[i].pipeline = VK_NULL_HANDLE;
 			vk_shadePipelines[i].used = qfalse;
 		}
 	}
 	vk_numShadePipelines = 0;
-	vk_numShadeSets = 0;
-	/* The sets died with the pool above them.  Leaving the handles behind let a
-	   re-init skip the allocate on a stale handle and bind a set from a pool
-	   that no longer exists. */
-	memset( vk_shadeSets, 0, sizeof( vk_shadeSets ) );
-	memset( vk_shadeSetKeys, 0, sizeof( vk_shadeSetKeys ) );
-	/* The indexes point into the tables above: leaving them behind would make a
-	   re-init return a handle from the pool this call just destroyed. */
 	memset( vk_shadePipelineHash, 0, sizeof( vk_shadePipelineHash ) );
+	VK_Shade_DeferClear();
+}
+
+void VK_Shade_Descriptors_Shutdown( void )
+{
+	int i;
+
+	/* Pipelines reference vk_shadeLayout, so destroy them before destroying the layouts. */
+	VK_Shade_ResetPipelines();
+
+	if ( vk_shadeLayout != VK_NULL_HANDLE && qvk.DestroyPipelineLayout ) {
+		qvk.DestroyPipelineLayout( vk.device, vk_shadeLayout, NULL );
+		vk_shadeLayout = VK_NULL_HANDLE;
+	}
+	if ( vk_shadeSetLayout != VK_NULL_HANDLE && qvk.DestroyDescriptorSetLayout ) {
+		qvk.DestroyDescriptorSetLayout( vk.device, vk_shadeSetLayout, NULL );
+		vk_shadeSetLayout = VK_NULL_HANDLE;
+	}
+	for ( i = 0; i < VK_FRAMES_IN_FLIGHT; i++ ) {
+		if ( vk_shadeUboMapped[i] ) {
+			qvk.UnmapMemory( vk.device, vk_shadeUboMemory[i] );
+			vk_shadeUboMapped[i] = NULL;
+		}
+		if ( vk_shadeUbo[i] != VK_NULL_HANDLE && qvk.DestroyBuffer ) {
+			qvk.DestroyBuffer( vk.device, vk_shadeUbo[i], NULL );
+			vk_shadeUbo[i] = VK_NULL_HANDLE;
+		}
+		if ( vk_shadeUboMemory[i] != VK_NULL_HANDLE && qvk.FreeMemory ) {
+			qvk.FreeMemory( vk.device, vk_shadeUboMemory[i], NULL );
+			vk_shadeUboMemory[i] = VK_NULL_HANDLE;
+		}
+	}
+	VK_Shade_ResetSets();
 	memset( vk_shadeUboLastValid, 0, sizeof( vk_shadeUboLastValid ) );
-	memset( vk_shadeSetHash, 0, sizeof( vk_shadeSetHash ) );
 }
 
 int VK_Shade_CommandBufferSlot( void )
@@ -2746,7 +2759,7 @@ static qboolean VK_Shade_UboGrow( int slot )
 	}
 
 	if ( qvk.DeviceWaitIdle ) {
-		qvk.DeviceWaitIdle( vk.device );
+		VK_Sync_DeviceWaitIdle( "ubo-grow", "ubo-grow" );
 	}
 
 	memset( &bufferInfo, 0, sizeof( bufferInfo ) );
@@ -2794,10 +2807,10 @@ static qboolean VK_Shade_UboGrow( int slot )
 		return qfalse;
 	}
 
-	/* the new ring is complete; only now retire the old one */
+	/* the new ring is complete; only now retire the old one (destroy buffer before freeing memory) */
 	qvk.UnmapMemory( vk.device, vk_shadeUboMemory[slot] );
-	qvk.FreeMemory( vk.device, vk_shadeUboMemory[slot], NULL );
 	qvk.DestroyBuffer( vk.device, vk_shadeUbo[slot], NULL );
+	qvk.FreeMemory( vk.device, vk_shadeUboMemory[slot], NULL );
 
 	vk_shadeUbo[slot]       = buffer;
 	vk_shadeUboMemory[slot] = memory;
@@ -2932,14 +2945,44 @@ typedef struct {
 	int32_t	directFx;		/* constant_id 10: 0=off, 1=opaque, 2=additive */
 } vkShadeSpecData_t;
 
-static int VK_Shade_DirectFxMode( int family, unsigned stateBits, qboolean in2D )
+static int s_lastDirectFxVal = -1;
+static int s_directFxSyncFrames = 0;
+static int s_directFxSyncLastFrame = -1;
+
+static int VK_Shade_ResolveAlphaTest( int family, unsigned stateBits, int at )
+{
+	if ( at == 4 && family == VK_SHADER_FAM_STAGE
+		 && vk.msaaSamples > VK_SAMPLE_COUNT_1_BIT
+		 && r_ext_alpha_to_coverage && r_ext_alpha_to_coverage->integer
+		 && ( stateBits & ( VKS_SRCBLEND_BITS | VKS_DSTBLEND_BITS ) ) == 0 ) {
+		return 5;
+	}
+	return at;
+}
+
+static int VK_Shade_DirectFxMode( int family, unsigned stateBits, qboolean in2D, const char *shaderName )
 {
 	unsigned src, dst;
+	int curFx;
 
 	if ( !s_vkDirectFx ) {
 		s_vkDirectFx = ri.Cvar_Get( "r_directFx", "1", CVAR_ARCHIVE );
 	}
-	if ( !s_vkDirectFx || !s_vkDirectFx->integer || in2D ) {
+	curFx = ( s_vkDirectFx && s_vkDirectFx->integer ) ? 1 : 0;
+	if ( s_lastDirectFxVal != -1 && curFx != s_lastDirectFxVal ) {
+		/* F8 live toggle: build missing opposite-mode pipelines synchronously
+		   for the next few frames so no world/model surfaces vanish mid-switch. */
+		s_directFxSyncFrames = 3;
+		s_directFxSyncLastFrame = RB_FrameCount();
+	}
+	s_lastDirectFxVal = curFx;
+
+	if ( !curFx || in2D ) {
+		return 0;
+	}
+	/* Internal Direct-FX procedural shaders (<bloomHalo>, <beamGlow>, <lightShaft>,
+	   <directEdgeGlow>, etc.) are already calibrated; exclude them from k_DirectFx == 2. */
+	if ( shaderName && shaderName[0] == '<' ) {
 		return 0;
 	}
 	src = stateBits & VKS_SRCBLEND_BITS;
@@ -3009,7 +3052,8 @@ static uint64_t VK_Shade_PackSpec( const vkShadeSpecData_t *s )
 {
 	uint64_t k = 0;
 	uint64_t at = ( s->alphaTest == 0 ) ? 0u : ( s->alphaTest == 1 ) ? 1u :
-				  ( s->alphaTest == 2 ) ? 2u : ( s->alphaTest == 4 ) ? 3u : 7u;
+				  ( s->alphaTest == 2 ) ? 2u : ( s->alphaTest == 4 ) ? 3u :
+				  ( s->alphaTest == 5 ) ? 4u : 7u;
 	uint64_t cp = ( s->clipPlane == 0 ) ? 0u : ( s->clipPlane > 0 ) ? 1u : 3u;
 	uint64_t fm = ( s->fogMode == 0 ) ? 0u : ( s->fogMode == 2 ) ? 1u : 3u;
 	uint64_t fl = ( s->flatMode >= 0 && s->flatMode <= 2 ) ? (uint64_t)s->flatMode : 3u;
@@ -3049,7 +3093,8 @@ static void VK_Shade_UnpackSpec( uint64_t k, vkShadeSpecData_t *s )
 	unsigned fa = (unsigned)( ( k >> 31 ) & 3u );
 	unsigned df = (unsigned)( ( k >> 33 ) & 3u );
 
-	s->alphaTest  = ( at == 0u ) ? 0 : ( at == 1u ) ? 1 : ( at == 2u ) ? 2 : ( at == 3u ) ? 4 : -1;
+	s->alphaTest  = ( at == 0u ) ? 0 : ( at == 1u ) ? 1 : ( at == 2u ) ? 2 :
+					( at == 3u ) ? 4 : ( at == 4u ) ? 5 : -1;
 	s->clipPlane  = ( cp == 0u ) ? 0 : ( cp == 1u ) ? 1 : -1;
 	s->fogMode    = ( fm == 0u ) ? 0 : ( fm == 1u ) ? 2 : -1;
 	s->flatMode   = ( fl <= 2u ) ? (int32_t)fl : -1;
@@ -3099,7 +3144,7 @@ static float VK_Shade_ReadUboFloat( const unsigned char *buf, int validBytes, in
 /* Derive canonical specialization key from the live UBO staging block so
    every compiled pipeline matches the exact active modes without dead branches
    or unconditional discard instructions (restoring hardware Early-Z on TBDR). */
-static uint64_t VK_Shade_CurrentSpecKey( int family, unsigned defines )
+static uint64_t VK_Shade_CurrentSpecKey( int family, unsigned defines, const char *shaderName )
 {
 	vkShadeSpecData_t	s;
 	int					validBytes = 0;
@@ -3131,7 +3176,7 @@ static uint64_t VK_Shade_CurrentSpecKey( int family, unsigned defines )
 		fl = VK_Shade_ReadUboInt( buf, validBytes, VK_UBO_OFF_U_FLATMODE );
 		if ( fl < 0 || fl > 2 ) fl = 0;
 
-		s.alphaTest = at;
+		s.alphaTest = VK_Shade_ResolveAlphaTest( family, (unsigned)s_shade.stateBits, at );
 		s.clipPlane = cp;
 		s.fogMode = fm;
 		s.flatMode = fl;
@@ -3140,7 +3185,7 @@ static uint64_t VK_Shade_CurrentSpecKey( int family, unsigned defines )
 			s.acff = ( acff >= 0 && acff <= 3 ) ? acff : 0;
 		}
 		s.forceAlpha = ( VK_Shade_ReadUboFloat( buf, validBytes, VK_UBO_OFF_U_FORCEALPHA ) >= 0.0f ) ? 1 : 0;
-		s.directFx = VK_Shade_DirectFxMode( family, (unsigned)s_shade.stateBits, backEnd.in2D );
+		s.directFx = VK_Shade_DirectFxMode( family, (unsigned)s_shade.stateBits, backEnd.in2D, shaderName );
 
 		if ( !tighten ) {
 			if ( defines & VKP_RGBAGEN ) {
@@ -3163,7 +3208,7 @@ static uint64_t VK_Shade_CurrentSpecKey( int family, unsigned defines )
 		/* DLIGHT, SKY, SUNFLARE, SHADOW, WIRE */
 		s.clipPlane = cp;
 		if ( family == VK_SHADER_FAM_SKY ) {
-			s.directFx = VK_Shade_DirectFxMode( family, (unsigned)s_shade.stateBits, backEnd.in2D );
+			s.directFx = VK_Shade_DirectFxMode( family, (unsigned)s_shade.stateBits, backEnd.in2D, shaderName );
 		}
 	}
 
@@ -3202,7 +3247,7 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 	VkPipelineDepthStencilStateCreateInfo depth;
 	VkPipelineColorBlendStateCreateInfo blend;
 	VkPipelineColorBlendAttachmentState attachment;
-	VkDynamicState dynamicStates[2];
+	VkDynamicState dynamicStates[3];
 	VkPipelineDynamicStateCreateInfo dynamic;
 	VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE;
 	vkShadePipeline_t	*slot = NULL;
@@ -3264,9 +3309,17 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 		return VK_NULL_HANDLE;
 	}
 
+	if ( s_directFxSyncFrames > 0 ) {
+		int curFrame = RB_FrameCount();
+		if ( curFrame != s_directFxSyncLastFrame ) {
+			s_directFxSyncLastFrame = curFrame;
+			s_directFxSyncFrames--;
+		}
+	}
+
 	/* A pass is recording, so a build here parks the walk thread and the front end behind it: the key is parked for the next walk's slice and this
-	   surface skips one frame.  Warm off or a full park table means today's build, which draws the same surface one frame earlier. */
-	if ( vk.passOpen && VK_Shade_WarmOn()
+	   surface skips one frame.  Warm off, live F8 Direct-FX toggle, or a full park table builds synchronously so no geometry disappears. */
+	if ( vk.passOpen && VK_Shade_WarmOn() && s_directFxSyncFrames <= 0
 		 && VK_Shade_DeferRegister( shader, stateBits, family, defines, cull, polygonOffset, topology, specKey ) ) {
 		s_shadeDeferred = qtrue;
 		return VK_NULL_HANDLE;
@@ -3329,8 +3382,8 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 	raster.lineWidth = 1.0f;
 	raster.depthClampEnable = VK_FALSE;
 	raster.depthBiasEnable = polygonOffset ? VK_TRUE : VK_FALSE;
-	raster.depthBiasConstantFactor = r_offsetFactor ? r_offsetFactor->value : -1.0f;
-	raster.depthBiasSlopeFactor = r_offsetUnits ? r_offsetUnits->value : -2.0f;
+	raster.depthBiasConstantFactor = r_offsetUnits ? r_offsetUnits->value : -2.0f;
+	raster.depthBiasSlopeFactor = r_offsetFactor ? r_offsetFactor->value : -1.0f;
 
 	memset( &multisample, 0, sizeof( multisample ) );
 	multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
@@ -3373,13 +3426,17 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 	dynamicStates[0] = VK_DYNAMIC_STATE_VIEWPORT;
 	dynamicStates[1] = VK_DYNAMIC_STATE_SCISSOR;
 	dynamic.dynamicStateCount = 2;
+	if ( polygonOffset ) {
+		dynamicStates[2] = VK_DYNAMIC_STATE_DEPTH_BIAS;
+		dynamic.dynamicStateCount = 3;
+	}
 	dynamic.pDynamicStates = dynamicStates;
 
 	VK_Shade_UnpackSpec( specKey, &specData );
 	if ( vk.msaaSamples > VK_SAMPLE_COUNT_1_BIT &&
 		r_ext_alpha_to_coverage && r_ext_alpha_to_coverage->integer &&
 		family == VK_SHADER_FAM_STAGE &&
-		!attachment.blendEnable && specData.alphaTest == 4 ) {
+		!attachment.blendEnable && specData.alphaTest == 5 ) {
 		multisample.alphaToCoverageEnable = VK_TRUE;
 	}
 	memset( &vertSpecInfo, 0, sizeof( vertSpecInfo ) );
@@ -3588,10 +3645,12 @@ static VkDescriptorSet VK_Shade_Set( VkImageView v0, VkImageView v1, VkImageView
 	vkShadeSetKey_t key;
 	uintptr_t skey[7];
 	unsigned shash;
+	int frame = RB_FrameCount();
 	int i, found = -1, probe;
 
 	memset( &key, 0, sizeof( key ) );
 	key.slot = VK_Shade_CommandBufferSlot();
+	key.lastFrame = frame;
 	key.view[0] = v0;      key.view[1] = v1;      key.view[2] = wave;
 	key.sampler[0] = v0 ? s_shade.texSampler[0] : VK_NULL_HANDLE;
 	key.sampler[1] = v1 ? s_shade.texSampler[1] : VK_NULL_HANDLE;
@@ -3629,8 +3688,13 @@ static VkDescriptorSet VK_Shade_Set( VkImageView v0, VkImageView v1, VkImageView
 
 			if ( ( !r_texgen3d || r_texgen3d->integer )
 				 && vk_shadeSetKeys[at].gen != VK_Draw_TextureGen() ) {
+				/* Never mutate a descriptor set already bound in this recording command buffer. */
+				if ( vk_shadeSetKeys[at].lastFrame == frame ) {
+					continue;
+				}
 				rebound = VK_Shade_RewriteImages( at );
 			}
+			vk_shadeSetKeys[at].lastFrame = frame;
 			s_lastSet = vk_shadeSets[at];
 			s_lastSetView[0] = key.view[0];
 			s_lastSetView[1] = key.view[1];
@@ -3793,7 +3857,8 @@ qboolean VK_Shade_Bind( VkCommandBuffer cmd, const shader_t *shader )
 	}
 	family = VK_Family_Of( s_shade.prog->defines );
 	{
-		uint64_t specKey = VK_Shade_CurrentSpecKey( family, s_shade.prog->defines & ~VKP_FAMILY_MASK );
+		uint64_t specKey = VK_Shade_CurrentSpecKey( family, s_shade.prog->defines & ~VKP_FAMILY_MASK,
+													shader ? shader->name : NULL );
 		pipeline = VK_Shade_Pipeline( shader ? shader->name : "(null)", s_shade.stateBits, family,
 									  s_shade.prog->defines,
 									  s_shade.cull, s_shade.polygonOffset, s_shade.topology, specKey );
@@ -3846,6 +3911,12 @@ qboolean VK_Shade_Bind( VkCommandBuffer cmd, const shader_t *shader )
 		uboOffset = ( uint32_t )slice;
 	}
 	VK_Draw_BindPipeline( cmd, pipeline );
+	if ( s_shade.polygonOffset && qvk.CmdSetDepthBias ) {
+		qvk.CmdSetDepthBias( cmd,
+							 r_offsetUnits ? r_offsetUnits->value : -2.0f,
+							 0.0f,
+							 r_offsetFactor ? r_offsetFactor->value : -1.0f );
+	}
 	VK_Draw_BindSet( cmd, vk_shadeLayout, set, uboOffset, 1 );
 	if ( vkProf.enabled ) vkProf.shadeBindUs += BE_Microseconds64() - bindT0;
 	return qtrue;
@@ -4560,6 +4631,12 @@ typedef struct {
 static vkShadeDefer_t	s_shadeDefer[VK_SHADE_DEFER_MAX];
 static int				s_shadeDeferCount;
 
+static void VK_Shade_DeferClear( void )
+{
+	s_shadeDeferCount = 0;
+	s_shadeDeferred = qfalse;
+}
+
 static qboolean VK_Shade_WarmOn( void )
 {
 	return ( r_vkShadeWarm && r_vkShadeWarm->integer ) ? qtrue : qfalse;
@@ -4632,15 +4709,16 @@ static void VK_Shade_BuildNote( const char *shader, unsigned stateBits, int fami
 								unsigned defines, long long usec )
 { s_warmNewPipelines++; }
 
-static uint64_t VK_Shade_WarmSpecKey( const shaderStage_t *pStage, unsigned stateBits,
+static uint64_t VK_Shade_WarmSpecKey( const char *shaderName, const shaderStage_t *pStage, unsigned stateBits,
 									  unsigned defines, qboolean isLightmappedMT, qboolean forceAlpha )
 {
 	vkShadeSpecData_t	s;
 	qboolean			cpuColor = VK_StageNeedsCPUColor( pStage );
 	qboolean			cpuTexCoords = VK_StageNeedsCPUTexCoords( pStage );
 	unsigned			d = defines & ~VKP_FAMILY_MASK;
+	int					family = VK_Family_Of( defines );
 
-	s.alphaTest = VK_AlphaTestForState( (unsigned long)pStage->stateBits );
+	s.alphaTest = VK_Shade_ResolveAlphaTest( family, stateBits, VK_AlphaTestForState( (unsigned long)pStage->stateBits ) );
 	s.clipPlane = 0;
 	s.fogMode = 0;
 	s.flatMode = 0;
@@ -4651,7 +4729,7 @@ static uint64_t VK_Shade_WarmSpecKey( const shaderStage_t *pStage, unsigned stat
 	s.tcGen0 = -1;
 	s.tcGen1 = -1;
 	s.forceAlpha = forceAlpha ? 1 : 0;
-	s.directFx = VK_Shade_DirectFxMode( VK_Family_Of( defines ), stateBits, qfalse );
+	s.directFx = VK_Shade_DirectFxMode( family, stateBits, qfalse, shaderName );
 
 	if ( d & VKP_RGBAGEN ) {
 		if ( isLightmappedMT ) {
@@ -4745,10 +4823,10 @@ static void VK_Shade_WarmStageList( const shader_t *shader, shaderStage_t *const
 
 		VK_Shade_WarmKey( shader->name, pStage->stateBits, defines, shader->cullType,
 						  shader->polygonOffset, VK_IMM_TRIANGLES,
-						  VK_Shade_WarmSpecKey( pStage, pStage->stateBits, defines, qfalse, qfalse ) );
+						  VK_Shade_WarmSpecKey( shader->name, pStage, pStage->stateBits, defines, qfalse, qfalse ) );
 		VK_Shade_WarmKey( shader->name, VK_Shade_WarmFadeBits( pStage->stateBits ), defines,
 						  shader->cullType, shader->polygonOffset, VK_IMM_TRIANGLES,
-						  VK_Shade_WarmSpecKey( pStage, VK_Shade_WarmFadeBits( pStage->stateBits ), defines, qfalse, qtrue ) );
+						  VK_Shade_WarmSpecKey( shader->name, pStage, VK_Shade_WarmFadeBits( pStage->stateBits ), defines, qfalse, qtrue ) );
 	}
 }
 
@@ -4784,17 +4862,17 @@ static void VK_Shade_WarmShader( const shader_t *shader )
 				VK_Shade_WarmKey( shader->name, VKS_DEPTHMASK_TRUE,
 								  mtDefines, shader->cullType,
 								  shader->polygonOffset, VK_IMM_TRIANGLES,
-								  VK_Shade_WarmSpecKey( pStage, VKS_DEPTHMASK_TRUE, mtDefines, qtrue, qfalse ) );
+								  VK_Shade_WarmSpecKey( shader->name, pStage, VKS_DEPTHMASK_TRUE, mtDefines, qtrue, qfalse ) );
 			}
 			continue;
 		}
 
 		VK_Shade_WarmKey( shader->name, pStage->stateBits, defines, shader->cullType,
 						  shader->polygonOffset, VK_IMM_TRIANGLES,
-						  VK_Shade_WarmSpecKey( pStage, pStage->stateBits, defines, qfalse, qfalse ) );
+						  VK_Shade_WarmSpecKey( shader->name, pStage, pStage->stateBits, defines, qfalse, qfalse ) );
 		VK_Shade_WarmKey( shader->name, VK_Shade_WarmFadeBits( pStage->stateBits ), defines,
 						  shader->cullType, shader->polygonOffset, VK_IMM_TRIANGLES,
-						  VK_Shade_WarmSpecKey( pStage, VK_Shade_WarmFadeBits( pStage->stateBits ), defines, qfalse, qtrue ) );
+						  VK_Shade_WarmSpecKey( shader->name, pStage, VK_Shade_WarmFadeBits( pStage->stateBits ), defines, qfalse, qtrue ) );
 	}
 
 	/* RB_StageIteratorGeneric swaps in these lists when the surface has a fog

@@ -427,9 +427,14 @@ static VkResult VK_Frame_AcquireOnce( int slot )
 									  vk.acquireSemaphores[slot], VK_NULL_HANDLE, &vk.acquiredImage );
 
 	if ( result == VK_ERROR_OUT_OF_DATE_KHR ) {
-		VK_Guard_Hit( VK_GSITE_SWAPCHAIN_OUT_OF_DATE, "acquire", result );
+		int drawW = 0, drawH = 0;
 
-		if ( !VK_Swapchain_Recreate( (int)vk.swapchainExtent.width, (int)vk.swapchainExtent.height ) ) {
+		VK_Guard_Hit( VK_GSITE_SWAPCHAIN_OUT_OF_DATE, "acquire", result );
+		VK_Platform_GetDrawableSize( &drawW, &drawH );
+		if ( drawW <= 0 || drawH <= 0 ) {
+			return result;
+		}
+		if ( !VK_Swapchain_Recreate( drawW, drawH ) ) {
 			return result;
 		}
 		if ( !VK_Target_Recreate() ) {
@@ -464,9 +469,14 @@ qboolean VK_Frame_Acquire( int slot )
 	   frame has an image: no swapchain is torn down under a frame that was
 	   already handed to the presentation engine. */
 	if ( vk.swapchainRebuildDue && vk.swapchain != VK_NULL_HANDLE ) {
+		int drawW = 0, drawH = 0;
+
 		vk.swapchainRebuildDue = qfalse;
-		if ( VK_Swapchain_Recreate( (int)vk.swapchainExtent.width, (int)vk.swapchainExtent.height ) ) {
-			VK_Target_Recreate();
+		VK_Platform_GetDrawableSize( &drawW, &drawH );
+		if ( drawW > 0 && drawH > 0 ) {
+			if ( !VK_Swapchain_Recreate( drawW, drawH ) || !VK_Target_Recreate() ) {
+				return qfalse;
+			}
 		}
 	}
 
@@ -474,7 +484,13 @@ qboolean VK_Frame_Acquire( int slot )
 	   would short-circuit on a NULL forever.  Retrying is the recovery, and the
 	   attempt is cheap while the surface still cannot host a swapchain. */
 	if ( vk.swapchain == VK_NULL_HANDLE ) {
-		if ( !VK_Swapchain_Recreate( (int)vk.swapchainExtent.width, (int)vk.swapchainExtent.height ) ) {
+		int drawW = 0, drawH = 0;
+
+		VK_Platform_GetDrawableSize( &drawW, &drawH );
+		if ( drawW <= 0 || drawH <= 0 ) {
+			return qfalse;
+		}
+		if ( !VK_Swapchain_Recreate( drawW, drawH ) ) {
 			return qfalse;
 		}
 		if ( !VK_Target_Recreate() ) {
@@ -894,10 +910,13 @@ qboolean VK_Frame_Present( int slot )
 		}
 
 		if ( result == VK_ERROR_OUT_OF_DATE_KHR ) {
+			int drawW = 0, drawH = 0;
+
 			/* the presentation engine refused the image: this swapchain is not
 			   presentable again, so the recreate runs where it stands on both
 			   platforms -- the recreate retires every image it owned */
-			if ( VK_Swapchain_Recreate( (int)vk.swapchainExtent.width, (int)vk.swapchainExtent.height ) ) {
+			VK_Platform_GetDrawableSize( &drawW, &drawH );
+			if ( drawW > 0 && drawH > 0 && VK_Swapchain_Recreate( drawW, drawH ) ) {
 				VK_Target_Recreate();
 			}
 			vk.acquired = qfalse;

@@ -262,6 +262,10 @@ void RE_UnregisterServerModel(qhandle_t hModel)
     }
 
     if (tr.models[hModel].serveronly) {
+        if (vk.smpActive && !VKimp_IsRenderThread()) {
+            VKimp_FrontEndWaitIdle();
+        }
+        VK_Frame_WaitIdle();
         R_FreeModel(&tr.models[hModel]);
     }
 }
@@ -494,6 +498,11 @@ void TIKI_FlushAll(void)
     char     name[MAX_QPATH];
     model_t *m;
     int      i;
+
+    if (vk.smpActive && !VKimp_IsRenderThread()) {
+        VKimp_FrontEndWaitIdle();
+    }
+    VK_Frame_WaitIdle();
 
     for (i = 1; i < tr.numModels; i++) {
         m = &tr.models[i];
@@ -1713,9 +1722,9 @@ void RB_SkelMesh(skelSurfaceGame_t *sf)
                 continue;
             }
 
-            tess.indexes[baseIndex + i]     = baseVertex + a;
-            tess.indexes[baseIndex + i + 1] = baseVertex + b;
-            tess.indexes[baseIndex + i + 2] = baseVertex + c;
+            tess.indexes[baseIndex + emitted]     = baseVertex + a;
+            tess.indexes[baseIndex + emitted + 1] = baseVertex + b;
+            tess.indexes[baseIndex + emitted + 2] = baseVertex + c;
 
             emitted += 3;
         }
@@ -2075,9 +2084,9 @@ void RB_TikiMesh(skelSurfaceGame_t *sf)
                 continue;
             }
 
-            tess.indexes[baseIndex + i]     = baseVertex + a;
-            tess.indexes[baseIndex + i + 1] = baseVertex + b;
-            tess.indexes[baseIndex + i + 2] = baseVertex + c;
+            tess.indexes[baseIndex + emitted]     = baseVertex + a;
+            tess.indexes[baseIndex + emitted + 1] = baseVertex + b;
+            tess.indexes[baseIndex + emitted + 2] = baseVertex + c;
 
             emitted += 3;
         }

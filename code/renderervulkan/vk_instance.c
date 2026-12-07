@@ -495,6 +495,9 @@ static int VK_DeviceScore( const vkPhysDevice_t *dev )
 	if ( dev->graphicsFamily == VK_QUEUE_FAMILY_IGNORED ) {
 		return -1;
 	}
+	if ( vk.surface != VK_NULL_HANDLE && !dev->hasPresent ) {
+		return -1;
+	}
 
 	if ( dev->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ) {
 		return 1;
@@ -551,18 +554,28 @@ static void VK_QueryFamilies( vkPhysDevice_t *dev )
 	qvk.GetPhysicalDeviceQueueFamilyProperties( dev->device, &count, families );
 
 	for ( family = 0; family < count; family++ ) {
-		if ( dev->graphicsFamily == VK_QUEUE_FAMILY_IGNORED
-			 && ( families[family].queueFlags & VK_QUEUE_GRAPHICS_BIT ) ) {
-			dev->graphicsFamily = family;
-		}
+		qboolean hasGfx = ( families[family].queueFlags & VK_QUEUE_GRAPHICS_BIT ) ? qtrue : qfalse;
+		qboolean canPresent = qfalse;
 
 		if ( vk.surface != VK_NULL_HANDLE && qvk.GetPhysicalDeviceSurfaceSupportKHR
 			 && qvk.GetPhysicalDeviceSurfaceSupportKHR( dev->device, family, vk.surface, &supported ) == VK_SUCCESS
 			 && supported == VK_TRUE ) {
+			canPresent = qtrue;
 			dev->hasPresent = qtrue;
-			if ( dev->presentFamily == VK_QUEUE_FAMILY_IGNORED ) {
-				dev->presentFamily = family;
-			}
+		}
+
+		/* Prefer a unified graphics+present queue family so swapchain images stay EXCLUSIVE. */
+		if ( hasGfx && canPresent ) {
+			dev->graphicsFamily = family;
+			dev->presentFamily = family;
+			break;
+		}
+
+		if ( dev->graphicsFamily == VK_QUEUE_FAMILY_IGNORED && hasGfx ) {
+			dev->graphicsFamily = family;
+		}
+		if ( dev->presentFamily == VK_QUEUE_FAMILY_IGNORED && canPresent ) {
+			dev->presentFamily = family;
 		}
 	}
 
@@ -620,6 +633,9 @@ int VK_Device_Select( void )
 		VK_Guard_Hit( VK_GSITE_DEVICE,
 					  "no capable device (graphics queue required; multiDrawIndirect never required)",
 					  VK_ERROR_INITIALIZATION_FAILED );
+		for ( i = 0; i < numDevices; i++ ) {
+			free( list[i].extensions );
+		}
 		free( handles );
 		free( list );
 		return -1;
@@ -649,6 +665,9 @@ int VK_Device_Select( void )
 		/* capability note, not a fault: master gate */
 	}
 
+	for ( i = 0; i < numDevices; i++ ) {
+		free( list[i].extensions );
+	}
 	free( handles );
 	free( list );
 
@@ -699,9 +718,6 @@ qboolean VK_Device_Create( void )
 
 	memset( &diFeatures, 0, sizeof( diFeatures ) );
 	diFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
-	diFeatures.descriptorBindingPartiallyBound = VK_TRUE;
-	diFeatures.runtimeDescriptorArray = VK_TRUE;
-	diFeatures.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
 
 	memset( &features2, 0, sizeof( features2 ) );
 	features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
@@ -721,8 +737,33 @@ qboolean VK_Device_Create( void )
 		features2.features.textureCompressionETC2 = avail.textureCompressionETC2;
 		features2.features.samplerAnisotropy = avail.samplerAnisotropy;
 	}
-	if ( vk.descriptorIndexing ) {
-		features2.pNext = &diFeatures;
+	if ( vk.descriptorIndexing && qvk.GetPhysicalDeviceFeatures2 ) {
+		VkPhysicalDeviceFeatures2 queryF2;
+		VkPhysicalDeviceDescriptorIndexingFeatures availDI;
+
+		memset( &queryF2, 0, sizeof( queryF2 ) );
+		memset( &availDI, 0, sizeof( availDI ) );
+		queryF2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+		availDI.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+		queryF2.pNext = &availDI;
+		qvk.GetPhysicalDeviceFeatures2( vk.physicalDevice, &queryF2 );
+
+		diFeatures.descriptorBindingPartiallyBound = availDI.descriptorBindingPartiallyBound;
+		diFeatures.runtimeDescriptorArray = availDI.runtimeDescriptorArray;
+		diFeatures.shaderSampledImageArrayNonUniformIndexing = availDI.shaderSampledImageArrayNonUniformIndexing;
+		diFeatures.descriptorBindingSampledImageUpdateAfterBind = availDI.descriptorBindingSampledImageUpdateAfterBind;
+		diFeatures.descriptorBindingVariableDescriptorCount = availDI.descriptorBindingVariableDescriptorCount;
+
+		if ( diFeatures.descriptorBindingPartiallyBound
+			 || diFeatures.runtimeDescriptorArray
+			 || diFeatures.shaderSampledImageArrayNonUniformIndexing ) {
+			features2.pNext = &diFeatures;
+		} else {
+			vk.descriptorIndexing = qfalse;
+			vk.bindless = qfalse;
+			vk.updateAfterBind = qfalse;
+			vk.variableDescriptorCount = qfalse;
+		}
 	}
 
 	memset( &createInfo, 0, sizeof( createInfo ) );
@@ -736,14 +777,19 @@ qboolean VK_Device_Create( void )
 	result = qvk.CreateDevice( vk.physicalDevice, &createInfo, NULL, &vk.device );
 
 	if ( result != VK_SUCCESS && vk.descriptorIndexing ) {
-
-
 		features2.pNext = NULL;
 		if ( vk.descriptorIndexingExt ) {
 			numEnabled--;
 		}
 		createInfo.enabledExtensionCount = numEnabled;
 		result = qvk.CreateDevice( vk.physicalDevice, &createInfo, NULL, &vk.device );
+		if ( result == VK_SUCCESS ) {
+			vk.descriptorIndexing = qfalse;
+			vk.descriptorIndexingExt = qfalse;
+			vk.bindless = qfalse;
+			vk.updateAfterBind = qfalse;
+			vk.variableDescriptorCount = qfalse;
+		}
 	}
 
 	if ( result != VK_SUCCESS ) {

@@ -212,6 +212,10 @@ static int CG_CalcFov(void)
     int   inwater;
     float fov_ratio;
 
+    if (cg.refdef.height <= 0 || cg.refdef.width <= 0) {
+        return 0;
+    }
+
     fov_ratio = (float)cg.refdef.width / (float)cg.refdef.height * (3.0 / 4.0);
     if (fov_ratio == 1) {
         fov_x = cg.camera_fov;
@@ -641,7 +645,7 @@ qboolean CG_FrustumCullSphere(const vec3_t vPos, float fRadius) {
     }
 
     fDotSide = DotProduct(delta, cg.refdef.viewaxis[1]);
-    if (fDotSide < 1.f) {
+    if (fDotSide < 0.f) {
         fDotSide = -fDotSide;
     }
 

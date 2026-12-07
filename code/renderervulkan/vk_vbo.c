@@ -967,7 +967,7 @@ void RB_VboStaticDrawRuns( VkCommandBuffer cmd, int numIndexes,
 					return;
 				}
 				memcpy( s_softMap[slot] + softFirst + softPending,
-						s_stageIboMap + items[k].idxFirst,
+						( s_cpuIbo ? s_cpuIbo : s_stageIboMap ) + items[k].idxFirst,
 						(size_t)items[k].numIdx * sizeof( vkIndex_t ) );
 				softPending += items[k].numIdx;
 				s_lastRunMode = 2;
@@ -1044,13 +1044,15 @@ qboolean RB_VBO_Init( void )
 	s_shaderGen = tr.shaderGen;
 	s_devPath = qfalse;
 	{
-		/* The device-local arm is opt-in and latched here, for the same reason
-		   the buffers are created here: a region baked while the copies were off
-		   has no device bytes, so the draw and the bake must agree for the whole
-		   session.  A change takes effect on the next renderer init. */
-		cvar_t	*dev = ri.Cvar_Get( "r_vboStaticDevice", "0", 0 );
+		/* -1 = auto: enable device-local VRAM copy on discrete GPUs (fast VRAM fetch),
+		   keep unified host-coherent staging on integrated/UMA GPUs (e.g. Raspberry Pi 5). */
+		cvar_t	*dev = ri.Cvar_Get( "r_vboStaticDevice", "-1", CVAR_LATCH );
 
-		s_devPath = ( dev && dev->integer != 0 ) ? qtrue : qfalse;
+		if ( dev && dev->integer >= 0 ) {
+			s_devPath = ( dev->integer != 0 ) ? qtrue : qfalse;
+		} else {
+			s_devPath = ( vk.deviceProps.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ) ? qtrue : qfalse;
+		}
 	}
 
 	/* The opt-in second copy, created first so the creation order stays the one
@@ -1149,7 +1151,19 @@ void RB_VBO_Shutdown( void )
 		if ( s_softMap[i] ) { qvk.UnmapMemory( vk.device, s_softIboMem[i] ); s_softMap[i] = NULL; }
 		if ( s_softIbo[i] != VK_NULL_HANDLE ) { qvk.DestroyBuffer( vk.device, s_softIbo[i], NULL ); s_softIbo[i] = VK_NULL_HANDLE; }
 		if ( s_softIboMem[i] != VK_NULL_HANDLE ) { qvk.FreeMemory( vk.device, s_softIboMem[i], NULL ); s_softIboMem[i] = VK_NULL_HANDLE; }
+		s_xferCmd[i] = VK_NULL_HANDLE;
+		s_xferReady[i] = qfalse;
+		s_xferOpen[i] = qfalse;
 	}
 
+	memset( s_hash, 0, sizeof( s_hash ) );
+	memset( s_rec, 0, sizeof( s_rec ) );
+	s_recCount = 0;
+	s_recOverflow = qfalse;
+	s_batchMode = VK_SB_UNKNOWN;
+	s_arenaVerts = 0;
+	s_arenaIdxes = 0;
+	s_arenaFull = qfalse;
+	s_forgetPending = qfalse;
 	s_ready = qfalse;
 }

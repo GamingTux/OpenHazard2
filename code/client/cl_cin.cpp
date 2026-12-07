@@ -1428,10 +1428,10 @@ void CIN_DrawCinematic (int handle) {
 }
 
 void CL_PlayCinematic_f(void) {
-	char buf[64];
+	char buf[MAX_QPATH];
 
 	Com_DPrintf("CL_PlayCinematic_f\n");
-	strcpy(buf, Cmd_Argv(1));
+	Q_strncpyz(buf, Cmd_Argv(1), sizeof(buf));
 	Com_Pause_f();
 	StartCinematic(buf);
 }
@@ -1448,36 +1448,40 @@ int cinematicRunning( void ) {
 }
 
 static void addToNextCinematic( const char *s ) {
-	if ( !strlen( s_pending ) ) {
-		strcpy( s_pending, s );
+	if ( !s || !s[0] ) {
+		return;
+	}
+	if ( !s_pending[0] ) {
+		Q_strncpyz( s_pending, s, sizeof( s_pending ) );
 	} else {
-		strcat( s_pending, ";" );
-		strcat( s_pending, s );
+		Q_strcat( s_pending, sizeof( s_pending ), ";" );
+		Q_strcat( s_pending, sizeof( s_pending ), s );
 	}
 }
 
 static void playNextCinematic( void ) {
-	char	tmp[1024];
-	int		n;
-	int		h;
+	char		tmp[sizeof( s_pending )];
+	const char	*semi;
+	size_t		n;
+	int			h;
 
 	n = 0;
-	if ( strstr( s_pending, ";" ) ) {
-		n = strstr( s_pending, ";" ) - s_pending;
-		strncpy( s_pathBuf, s_pending, n );
-		s_pathBuf[n] = 0;
+	semi = strchr( s_pending, ';' );
+	if ( semi ) {
+		n = (size_t)( semi - s_pending );
+		if ( n >= sizeof( s_pathBuf ) ) {
+			n = sizeof( s_pathBuf ) - 1;
+		}
+		memcpy( s_pathBuf, s_pending, n );
+		s_pathBuf[n] = '\0';
+		Q_strncpyz( tmp, semi + 1, sizeof( tmp ) );
+		Q_strncpyz( s_pending, tmp, sizeof( s_pending ) );
 	} else {
-		strcpy( s_pathBuf, s_pending );
+		Q_strncpyz( s_pathBuf, s_pending, sizeof( s_pathBuf ) );
+		s_pending[0] = '\0';
 	}
 
-	if ( n <= 0 ) {
-		s_pending[0] = 0;
-	} else {
-		strcpy( tmp, s_pending );
-		strcpy( s_pending, tmp + n + 1 );
-	}
-
-	if ( strlen( s_pathBuf ) ) {
+	if ( s_pathBuf[0] ) {
 		if ( strnicmp( s_pathBuf, "afterCinematic", strlen( "afterCinematic" ) ) ) {
 			h = CIN_PlayCinematic( s_pathBuf, 0, 0, 640, 480, 0 );
 			CL_handle = h;
@@ -1498,21 +1502,29 @@ static void playNextCinematic( void ) {
 }
 
 void StartCinematic( const char *a1 ) {
-	char		built[76];			 
+	char		built[MAX_QPATH];
 	const char	*name;
+
+	if ( !a1 || !a1[0] ) {
+		return;
+	}
 
 	name = a1;
 	if ( *a1 == '#' ) {
 		name = a1 + 1;
 	}
-
-	s_pathBuf[0] = 0;
-	if ( name[1] != ':' && strnicmp( name, "movies", 6 ) ) {
-		strcpy( built, "movies/" );
+	if ( !name[0] ) {
+		return;
 	}
-	strcat( built, name );
+
+	built[0] = '\0';
+	s_pathBuf[0] = '\0';
+	if ( name[1] != ':' && strnicmp( name, "movies", 6 ) ) {
+		Q_strncpyz( built, "movies/", sizeof( built ) );
+	}
+	Q_strcat( built, sizeof( built ), name );
 	if ( !strchr( name, '.' ) ) {
-		strcat( built, ".roq" );
+		Q_strcat( built, sizeof( built ), ".roq" );
 	}
 
 	if ( cinematicRunning() ) {
@@ -1520,7 +1532,7 @@ void StartCinematic( const char *a1 ) {
 		return;
 	}
 
-	strcpy( s_pathBuf, built );
+	Q_strncpyz( s_pathBuf, built, sizeof( s_pathBuf ) );
 	CL_handle = CIN_PlayCinematic( s_pathBuf, 0, 0, 640, 480, 0 );
 	s_active = 0;
 	if ( CL_handle >= 0 ) {
@@ -1529,7 +1541,7 @@ void StartCinematic( const char *a1 ) {
 
 	audioStartTime = 0;
 
-	s_pending[0] = 0;
+	s_pending[0] = '\0';
 }
 
 void StopCinematic( void ) {
@@ -1585,17 +1597,17 @@ void CL_AfterCinematic_f( void ) {
 	int		j;
 
 	if ( s_active ) {
-		strcpy( tmp, "afterCinematic" );
+		Q_strncpyz( tmp, "afterCinematic", sizeof( tmp ) );
 		for ( i = 1; i < Cmd_Argc(); ++i ) {
-			strcat( tmp, " " );
-			strcat( tmp, Cmd_Argv( i ) );
+			Q_strcat( tmp, sizeof( tmp ), " " );
+			Q_strcat( tmp, sizeof( tmp ), Cmd_Argv( i ) );
 		}
 		addToNextCinematic( tmp );
 	} else {
-		strcpy( tmp, Cmd_Argv( 1 ) );
+		Q_strncpyz( tmp, Cmd_Argv( 1 ), sizeof( tmp ) );
 		for ( j = 2; j < Cmd_Argc(); ++j ) {
-			strcat( tmp, " " );
-			strcat( tmp, Cmd_Argv( j ) );
+			Q_strcat( tmp, sizeof( tmp ), " " );
+			Q_strcat( tmp, sizeof( tmp ), Cmd_Argv( j ) );
 		}
 		Cbuf_ExecuteText( EXEC_NOW, tmp );
 	}

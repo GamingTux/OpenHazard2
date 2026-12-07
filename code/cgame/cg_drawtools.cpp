@@ -403,7 +403,7 @@ void CG_DrawCrosshair()
         xhairColor[2] = cg_ident.color[2];
     }
 
-    if (cg_ident.entnum >= 0) {
+    if (cg_ident.entnum >= 0 && cg_ident.entnum < MAX_GENTITIES) {
         vec3_t delta;
 
         VectorSubtract(cg_entities[cg_ident.entnum].lerpOrigin, cg.refdef.vieworg, delta);
@@ -412,7 +412,7 @@ void CG_DrawCrosshair()
 
     xhairColor[3] = 0.5f;
 
-    if (cg_ident.identDisplay && dist <= 96.0f) {
+    if (cg_ident.identDisplay && cg_ident.entnum >= 0 && cg_ident.entnum < MAX_GENTITIES && dist <= 96.0f) {
         char        itypeBuf[64];
         const char *itypeName = CG_EntityInteractiveTypeName(
             &cg_entities[cg_ident.entnum], itypeBuf, sizeof(itypeBuf));
@@ -514,6 +514,9 @@ static qboolean CG_WorldPointsToScreen(const vec3_t *points, float *xs, float *y
         xu = DotProduct(local, up);
 
         xf = fabsf(xf);
+        if (xf < 0.001f) {
+            xf = 0.001f;
+        }
 
         xs[i] = 320.0f - xr * 320.0f / (xf * tanHalfX);
         ys[i] = 240.0f - xu * 240.0f / (xf * tanHalfY);
@@ -831,10 +834,9 @@ void CG_TargetInitialize(void)
 void CG_Draw2D(void)
 {
     CG_DrawLagometer();
-    CG_DrawDisconnect();
 
     if (cg.snap && !(cg.snap->ps.stats[STAT_CINEMATIC] & 1)) {
-        if (cg_ident.entnum >= 0) {
+        if (cg_ident.entnum >= 0 && cg_ident.entnum < MAX_GENTITIES) {
             CG_GetIdentificationData(&cg_entities[cg_ident.entnum], cg_ident.color);
             CG_DrawTargetIdentifier();
         }

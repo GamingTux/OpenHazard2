@@ -220,15 +220,28 @@ void Cmd_Exec_f( void ) {
 
 	Q_strncpyz( filename, Cmd_Argv(1), sizeof( filename ) );
 	COM_DefaultExtension( filename, sizeof( filename ), ".cfg" );
-	FS_ReadFile( filename, &f.v);
-	if (!f.c) {
+
 #ifndef DEDICATED
-		if ( !Q_stricmp( filename, "global/defaultcontrols.cfg" ) ) {
+	{
+		char	norm[MAX_QPATH];
+		size_t	i;
+
+		Q_strncpyz( norm, filename, sizeof( norm ) );
+		for ( i = 0; norm[i]; i++ ) {
+			if ( norm[i] == '\\' ) {
+				norm[i] = '/';
+			}
+		}
+		if ( !Q_stricmp( norm, "global/defaultcontrols.cfg" ) ) {
 			Com_Printf( "execing built-in OpenHazard2 standard controls\n" );
 			Cbuf_InsertText( "unbindall\n" EF2_DEFAULT_BIND_COMMANDS );
 			return;
 		}
+	}
 #endif
+
+	FS_ReadFile( filename, &f.v);
+	if (!f.c) {
 		Com_Printf ("couldn't exec %s\n", filename);
 		return;
 	}
@@ -334,13 +347,13 @@ void Cmd_Alias_f( void )
 	for( i = 2; i < c; i++ )
 	{
 		s = Cmd_Argv( i );
-		strcat( cmd, s );
+		Q_strcat( cmd, sizeof( cmd ), s );
 		if( i != c - 1 ) {
-			strcat( cmd, " " );
+			Q_strcat( cmd, sizeof( cmd ), " " );
 		}
 	}
 
-	strcat( cmd, "\n" );
+	Q_strcat( cmd, sizeof( cmd ), "\n" );
 	a->value = CopyString( cmd );
 
 	cvar_modifiedFlags |= CVAR_ARCHIVE;
@@ -351,12 +364,16 @@ void Cmd_WriteAliases( fileHandle_t f )
 	char tempbuf[ 1024 ];
 	char buffer[ 1024 ];
 	cmdalias_t *a;
+	size_t len;
 
 	for( a = cmd_alias; a != NULL; a = a->next )
 	{
-		strcpy( tempbuf, a->value );
+		Q_strncpyz( tempbuf, a->value ? a->value : "", sizeof( tempbuf ) );
 
-		tempbuf[ strlen( tempbuf ) - 1 ] = 0;
+		len = strlen( tempbuf );
+		if( len > 0 && tempbuf[ len - 1 ] == '\n' ) {
+			tempbuf[ len - 1 ] = '\0';
+		}
 		Com_sprintf( buffer, sizeof( buffer ), "alias %s \"%s\"\n", a->name, tempbuf );
 
 		FS_Printf( f, "%s", buffer );
@@ -401,10 +418,10 @@ char	*Cmd_Args( void ) {
 
 	cmd_args[0] = 0;
 	for ( i = 1 ; i < cmd_argc ; i++ ) {
-		strcat( cmd_args, cmd_argv[i] );
+		Q_strcat( cmd_args, sizeof( cmd_args ), cmd_argv[i] );
 		// Retail Cmd_Args @0x000C6FA0 compares against cmd_argc, not cmd_argc-1
 		if ( i != cmd_argc ) {
-			strcat( cmd_args, " " );
+			Q_strcat( cmd_args, sizeof( cmd_args ), " " );
 		}
 	}
 
@@ -419,9 +436,9 @@ char *Cmd_ArgsFrom( int arg ) {
 	if (arg < 0)
 		arg = 0;
 	for ( i = arg ; i < cmd_argc ; i++ ) {
-		strcat( cmd_args, cmd_argv[i] );
+		Q_strcat( cmd_args, sizeof( cmd_args ), cmd_argv[i] );
 		if ( i != cmd_argc-1 ) {
-			strcat( cmd_args, " " );
+			Q_strcat( cmd_args, sizeof( cmd_args ), " " );
 		}
 	}
 
@@ -459,6 +476,7 @@ void Cmd_Args_Sanitize(void)
 static void Cmd_TokenizeString2( const char *text_in, qboolean ignoreQuotes ) {
 	const char	*text;
 	char	*textOut;
+	char	*textEnd;
 
 #ifdef TKN_DBG
   Com_DPrintf("Cmd_TokenizeString: %s\n", text_in);
@@ -474,9 +492,10 @@ static void Cmd_TokenizeString2( const char *text_in, qboolean ignoreQuotes ) {
 
 	text = text_in;
 	textOut = cmd_tokenized;
+	textEnd = cmd_tokenized + sizeof( cmd_tokenized ) - 1;
 
 	while ( 1 ) {
-		if ( cmd_argc == MAX_STRING_TOKENS ) {
+		if ( cmd_argc == MAX_STRING_TOKENS || textOut >= textEnd ) {
 			return;			
 		}
 
@@ -510,7 +529,10 @@ static void Cmd_TokenizeString2( const char *text_in, qboolean ignoreQuotes ) {
 			cmd_argc++;
 			text++;
 			while ( *text && *text != '"' ) {
-				*textOut++ = *text++;
+				if ( textOut < textEnd ) {
+					*textOut++ = *text;
+				}
+				text++;
 			}
 			*textOut++ = 0;
 			if ( !*text ) {
@@ -536,7 +558,10 @@ static void Cmd_TokenizeString2( const char *text_in, qboolean ignoreQuotes ) {
 				break;
 			}
 
-			*textOut++ = *text++;
+			if ( textOut < textEnd ) {
+				*textOut++ = *text;
+			}
+			text++;
 		}
 
 		*textOut++ = 0;
@@ -591,7 +616,7 @@ void	Cmd_RemoveCommand( const char *cmd_name ) {
 		if ( !cmd ) {
 			return;
 		}
-		if ( !strcmp( cmd_name, cmd->name ) ) {
+		if ( !Q_stricmp( cmd_name, cmd->name ) ) {
 			*back = cmd->next;
 			if (cmd->name) {
 				Z_Free( ( void * )cmd->name );
