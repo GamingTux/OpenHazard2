@@ -29,6 +29,18 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "snd_codec.h"
 #include "../qcommon/cm_public.h"
 
+#ifdef USE_INTERNAL_OPENAL_HEADERS
+#    define HAVE_OPENAL_EFX 1
+#    include "AL/efx.h"
+#    include "AL/efx-presets.h"
+#elif defined(__has_include)
+#    if __has_include(<AL/efx.h>) && __has_include(<AL/efx-presets.h>)
+#        define HAVE_OPENAL_EFX 1
+#        include <AL/efx.h>
+#        include <AL/efx-presets.h>
+#    endif
+#endif
+
 
 typedef struct {
     const char *funcname;
@@ -153,6 +165,222 @@ static ALuint S_OPENAL_Format(float width, int channels);
 LPALGETSTRINGISOFT qalGetStringiSOFT;
 #endif
 
+void S_StopRawSamples(void);
+
+#ifdef HAVE_OPENAL_EFX
+static LPALGENEFFECTS                   qalGenEffects;
+static LPALDELETEEFFECTS                qalDeleteEffects;
+static LPALISEFFECT                     qalIsEffect;
+static LPALEFFECTI                      qalEffecti;
+static LPALEFFECTF                      qalEffectf;
+static LPALEFFECTFV                     qalEffectfv;
+static LPALGENAUXILIARYEFFECTSLOTS      qalGenAuxiliaryEffectSlots;
+static LPALDELETEAUXILIARYEFFECTSLOTS   qalDeleteAuxiliaryEffectSlots;
+static LPALISAUXILIARYEFFECTSLOT        qalIsAuxiliaryEffectSlot;
+static LPALAUXILIARYEFFECTSLOTI         qalAuxiliaryEffectSloti;
+static LPALAUXILIARYEFFECTSLOTF         qalAuxiliaryEffectSlotf;
+
+static ALuint al_reverb_effect       = 0;
+static ALuint al_reverb_slot         = 0;
+static bool   al_efx_has_eaxreverb   = false;
+static int    al_active_reverb_type  = -1;
+static float  al_active_reverb_level = -1.0f;
+
+static const EFXEAXREVERBPROPERTIES s_efxReverbPresets[26] = {
+    EFX_REVERB_PRESET_GENERIC,         // 0: generic
+    EFX_REVERB_PRESET_PADDEDCELL,      // 1: paddedcell
+    EFX_REVERB_PRESET_ROOM,            // 2: room
+    EFX_REVERB_PRESET_BATHROOM,        // 3: bathroom
+    EFX_REVERB_PRESET_LIVINGROOM,      // 4: livingroom
+    EFX_REVERB_PRESET_STONEROOM,       // 5: stoneroom
+    EFX_REVERB_PRESET_AUDITORIUM,      // 6: auditorium
+    EFX_REVERB_PRESET_CONCERTHALL,     // 7: concerthall
+    EFX_REVERB_PRESET_CAVE,            // 8: cave
+    EFX_REVERB_PRESET_ARENA,           // 9: arena
+    EFX_REVERB_PRESET_HANGAR,          // 10: hangar
+    EFX_REVERB_PRESET_CARPETEDHALLWAY, // 11: carpetedhallway
+    EFX_REVERB_PRESET_HALLWAY,         // 12: hallway
+    EFX_REVERB_PRESET_STONECORRIDOR,   // 13: stonecorridor
+    EFX_REVERB_PRESET_ALLEY,           // 14: alley
+    EFX_REVERB_PRESET_FOREST,          // 15: forest
+    EFX_REVERB_PRESET_CITY,            // 16: city
+    EFX_REVERB_PRESET_MOUNTAINS,       // 17: mountains
+    EFX_REVERB_PRESET_QUARRY,          // 18: quarry
+    EFX_REVERB_PRESET_PLAIN,           // 19: plain
+    EFX_REVERB_PRESET_PARKINGLOT,      // 20: parkinglot
+    EFX_REVERB_PRESET_SEWERPIPE,       // 21: sewerpipe
+    EFX_REVERB_PRESET_UNDERWATER,      // 22: underwater
+    EFX_REVERB_PRESET_DRUGGED,         // 23: drugged
+    EFX_REVERB_PRESET_DIZZY,           // 24: dizzy
+    EFX_REVERB_PRESET_PSYCHOTIC        // 25: psychotic
+};
+
+static bool S_OPENAL_InitEFX()
+{
+    al_reverb_effect       = 0;
+    al_reverb_slot         = 0;
+    al_efx_has_eaxreverb   = false;
+    al_active_reverb_type  = -1;
+    al_active_reverb_level = -1.0f;
+
+    if (!al_device || !qalcIsExtensionPresent(al_device, "ALC_EXT_EFX") || !qalSource3i) {
+        Com_Printf("OpenAL: ALC_EXT_EFX not supported by device.\n");
+        return false;
+    }
+
+    qalGenEffects                 = (LPALGENEFFECTS)qalGetProcAddress("alGenEffects");
+    qalDeleteEffects              = (LPALDELETEEFFECTS)qalGetProcAddress("alDeleteEffects");
+    qalIsEffect                   = (LPALISEFFECT)qalGetProcAddress("alIsEffect");
+    qalEffecti                    = (LPALEFFECTI)qalGetProcAddress("alEffecti");
+    qalEffectf                    = (LPALEFFECTF)qalGetProcAddress("alEffectf");
+    qalEffectfv                   = (LPALEFFECTFV)qalGetProcAddress("alEffectfv");
+    qalGenAuxiliaryEffectSlots    = (LPALGENAUXILIARYEFFECTSLOTS)qalGetProcAddress("alGenAuxiliaryEffectSlots");
+    qalDeleteAuxiliaryEffectSlots = (LPALDELETEAUXILIARYEFFECTSLOTS)qalGetProcAddress("alDeleteAuxiliaryEffectSlots");
+    qalIsAuxiliaryEffectSlot      = (LPALISAUXILIARYEFFECTSLOT)qalGetProcAddress("alIsAuxiliaryEffectSlot");
+    qalAuxiliaryEffectSloti       = (LPALAUXILIARYEFFECTSLOTI)qalGetProcAddress("alAuxiliaryEffectSloti");
+    qalAuxiliaryEffectSlotf       = (LPALAUXILIARYEFFECTSLOTF)qalGetProcAddress("alAuxiliaryEffectSlotf");
+
+    if (!qalGenEffects || !qalDeleteEffects || !qalIsEffect || !qalEffecti || !qalEffectf || !qalEffectfv
+        || !qalGenAuxiliaryEffectSlots || !qalDeleteAuxiliaryEffectSlots || !qalIsAuxiliaryEffectSlot
+        || !qalAuxiliaryEffectSloti || !qalAuxiliaryEffectSlotf) {
+        Com_Printf("OpenAL: Failed to load ALC_EXT_EFX entry points.\n");
+        return false;
+    }
+
+    qalGetError();
+    qalGenEffects(1, &al_reverb_effect);
+    if (qalGetError() != AL_NO_ERROR || !al_reverb_effect) {
+        Com_Printf("OpenAL: Failed to create EFX reverb effect.\n");
+        al_reverb_effect = 0;
+        return false;
+    }
+
+    qalEffecti(al_reverb_effect, AL_EFFECT_TYPE, AL_EFFECT_EAXREVERB);
+    if (qalGetError() == AL_NO_ERROR) {
+        al_efx_has_eaxreverb = true;
+    } else {
+        qalEffecti(al_reverb_effect, AL_EFFECT_TYPE, AL_EFFECT_REVERB);
+        if (qalGetError() != AL_NO_ERROR) {
+            Com_Printf("OpenAL: Neither EAXREVERB nor REVERB supported.\n");
+            qalDeleteEffects(1, &al_reverb_effect);
+            al_reverb_effect = 0;
+            return false;
+        }
+        al_efx_has_eaxreverb = false;
+    }
+
+    qalGenAuxiliaryEffectSlots(1, &al_reverb_slot);
+    if (qalGetError() != AL_NO_ERROR || !al_reverb_slot) {
+        Com_Printf("OpenAL: Failed to create EFX auxiliary effect slot.\n");
+        qalDeleteEffects(1, &al_reverb_effect);
+        al_reverb_effect = 0;
+        al_reverb_slot   = 0;
+        return false;
+    }
+
+    qalAuxiliaryEffectSlotf(al_reverb_slot, AL_EFFECTSLOT_GAIN, 0.0f);
+    qalAuxiliaryEffectSloti(al_reverb_slot, AL_EFFECTSLOT_EFFECT, (ALint)al_reverb_effect);
+    qalGetError();
+
+    Com_Printf(
+        "OpenAL: EFX 3D Reverb initialized (%s).\n",
+        al_efx_has_eaxreverb ? "AL_EFFECT_EAXREVERB" : "AL_EFFECT_REVERB"
+    );
+    return true;
+}
+
+static void S_OPENAL_ShutdownEFX()
+{
+    if (al_reverb_slot && qalAuxiliaryEffectSloti && qalDeleteAuxiliaryEffectSlots) {
+        qalAuxiliaryEffectSloti(al_reverb_slot, AL_EFFECTSLOT_EFFECT, AL_EFFECT_NULL);
+        qalDeleteAuxiliaryEffectSlots(1, &al_reverb_slot);
+        qalGetError();
+    }
+    if (al_reverb_effect && qalDeleteEffects) {
+        qalDeleteEffects(1, &al_reverb_effect);
+        qalGetError();
+    }
+    al_reverb_slot         = 0;
+    al_reverb_effect       = 0;
+    al_efx_has_eaxreverb   = false;
+    al_active_reverb_type  = -1;
+    al_active_reverb_level = -1.0f;
+}
+
+static void S_OPENAL_ApplyEFXPreset(int iType, float fLevel)
+{
+    if (!s_bReverbCapable || !al_reverb_effect || !al_reverb_slot) {
+        return;
+    }
+
+    if (iType < 0 || iType >= 26) {
+        iType = 0;
+    }
+
+    const float gain = (s_bReverbWanted && s_reverb && s_reverb->integer) ? Com_Clamp(0.0f, 1.0f, fLevel) : 0.0f;
+
+    if (iType != al_active_reverb_type) {
+        const EFXEAXREVERBPROPERTIES &p = s_efxReverbPresets[iType];
+
+        if (al_efx_has_eaxreverb) {
+            qalEffecti(al_reverb_effect, AL_EFFECT_TYPE, AL_EFFECT_EAXREVERB);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_DENSITY, p.flDensity);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_DIFFUSION, p.flDiffusion);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_GAIN, p.flGain);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_GAINHF, p.flGainHF);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_GAINLF, p.flGainLF);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_DECAY_TIME, p.flDecayTime);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_DECAY_HFRATIO, p.flDecayHFRatio);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_DECAY_LFRATIO, p.flDecayLFRatio);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_REFLECTIONS_GAIN, p.flReflectionsGain);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_REFLECTIONS_DELAY, p.flReflectionsDelay);
+            qalEffectfv(al_reverb_effect, AL_EAXREVERB_REFLECTIONS_PAN, p.flReflectionsPan);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_LATE_REVERB_GAIN, p.flLateReverbGain);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_LATE_REVERB_DELAY, p.flLateReverbDelay);
+            qalEffectfv(al_reverb_effect, AL_EAXREVERB_LATE_REVERB_PAN, p.flLateReverbPan);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_ECHO_TIME, p.flEchoTime);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_ECHO_DEPTH, p.flEchoDepth);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_MODULATION_TIME, p.flModulationTime);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_MODULATION_DEPTH, p.flModulationDepth);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_AIR_ABSORPTION_GAINHF, p.flAirAbsorptionGainHF);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_HFREFERENCE, p.flHFReference);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_LFREFERENCE, p.flLFReference);
+            qalEffectf(al_reverb_effect, AL_EAXREVERB_ROOM_ROLLOFF_FACTOR, p.flRoomRolloffFactor);
+            qalEffecti(al_reverb_effect, AL_EAXREVERB_DECAY_HFLIMIT, p.iDecayHFLimit);
+        } else {
+            qalEffecti(al_reverb_effect, AL_EFFECT_TYPE, AL_EFFECT_REVERB);
+            qalEffectf(al_reverb_effect, AL_REVERB_DENSITY, p.flDensity);
+            qalEffectf(al_reverb_effect, AL_REVERB_DIFFUSION, p.flDiffusion);
+            qalEffectf(al_reverb_effect, AL_REVERB_GAIN, p.flGain);
+            qalEffectf(al_reverb_effect, AL_REVERB_GAINHF, p.flGainHF);
+            qalEffectf(al_reverb_effect, AL_REVERB_DECAY_TIME, p.flDecayTime);
+            qalEffectf(al_reverb_effect, AL_REVERB_DECAY_HFRATIO, p.flDecayHFRatio);
+            qalEffectf(al_reverb_effect, AL_REVERB_REFLECTIONS_GAIN, p.flReflectionsGain);
+            qalEffectf(al_reverb_effect, AL_REVERB_REFLECTIONS_DELAY, p.flReflectionsDelay);
+            qalEffectf(al_reverb_effect, AL_REVERB_LATE_REVERB_GAIN, p.flLateReverbGain);
+            qalEffectf(al_reverb_effect, AL_REVERB_LATE_REVERB_DELAY, p.flLateReverbDelay);
+            qalEffectf(al_reverb_effect, AL_REVERB_AIR_ABSORPTION_GAINHF, p.flAirAbsorptionGainHF);
+            qalEffectf(al_reverb_effect, AL_REVERB_ROOM_ROLLOFF_FACTOR, p.flRoomRolloffFactor);
+            qalEffecti(al_reverb_effect, AL_REVERB_DECAY_HFLIMIT, p.iDecayHFLimit);
+        }
+
+        qalAuxiliaryEffectSloti(al_reverb_slot, AL_EFFECTSLOT_EFFECT, (ALint)al_reverb_effect);
+        qalGetError();
+        al_active_reverb_type = iType;
+    }
+
+    if (fabsf(gain - al_active_reverb_level) > 0.001f) {
+        qalAuxiliaryEffectSlotf(al_reverb_slot, AL_EFFECTSLOT_GAIN, gain);
+        qalGetError();
+        al_active_reverb_level = gain;
+    }
+}
+#else
+static bool S_OPENAL_InitEFX() { return false; }
+static void S_OPENAL_ShutdownEFX() {}
+static void S_OPENAL_ApplyEFXPreset(int, float) {}
+#endif
+
 static void __alDieIfError(const char *file, int line)
 {
     ALint alErr = qalGetError();
@@ -189,7 +417,7 @@ static void S_OPENAL_NukeSource(ALuint *srcptr)
     *srcptr = 0;
 }
 
-static void S_OPENAL_NukeBuffer(ALuint *bufptr)
+void S_OPENAL_NukeBuffer(ALuint *bufptr)
 {
     if (!*bufptr) {
         return;
@@ -217,12 +445,16 @@ static void S_OPENAL_NukeChannel(openal_channel *channel)
 
     if (channel->bufferdata) {
         delete[] channel->bufferdata;
+        channel->bufferdata = NULL;
     }
 }
 
 static void S_OPENAL_NukeContext()
 {
     int i;
+
+    S_StopRawSamples();
+    S_OPENAL_ShutdownEFX();
 
     Com_Printf("OpenAL: Destroying channels...\n");
 
@@ -262,7 +494,8 @@ static void S_OPENAL_NukeContext()
 static bool S_OPENAL_InitContext()
 {
     const char *dev;
-    int         attrlist[12];
+    int         attrlist[12] = { 0 };
+    int         attrIdx = 0;
 
     Com_DPrintf("OpenAL: Context initialization\n");
 
@@ -340,51 +573,61 @@ static bool S_OPENAL_InitContext()
 
     Com_Printf("OpenAL: Device opened successfully.\n");
     switch (s_khz->integer) {
+    case 0:
+        al_frequency = 0;
+        break;
     case 11:
         al_frequency = 11025;
         break;
-    default:
     case 22:
         al_frequency = 22050;
         break;
     case 44:
         al_frequency = 44100;
         break;
+    default:
+    case 48:
+        al_frequency = 48000;
+        break;
     }
 
-    attrlist[0] = ALC_FREQUENCY;
-    attrlist[1] = al_frequency;
-    attrlist[2] = ALC_SYNC;
-    attrlist[3] = qfalse;
+    if (al_frequency > 0) {
+        attrlist[attrIdx++] = ALC_FREQUENCY;
+        attrlist[attrIdx++] = al_frequency;
+    }
+    attrlist[attrIdx++] = ALC_SYNC;
+    attrlist[attrIdx++] = qfalse;
 
     s_speaker_type->modified = false;
 
 #ifdef ALC_SOFT_output_mode
-    attrlist[4] = ALC_OUTPUT_MODE_SOFT;
-    attrlist[6] = ALC_HRTF_SOFT;
-    attrlist[7] = ALC_FALSE;
-
-    switch (s_speaker_type->integer) {
-    default:
-    case 0:
-        attrlist[5] = ALC_STEREO_SOFT;
-        break;
-    case 1:
-        attrlist[5] = ALC_STEREO_HRTF_SOFT;
-        attrlist[7] = ALC_DONT_CARE_SOFT;
-        break;
-    case 2:
-        attrlist[5] = ALC_SURROUND_5_1_SOFT;
-        break;
-    case 3:
-        attrlist[5] = ALC_QUAD_SOFT;
-        break;
-    case 4:
-        attrlist[5] = ALC_SURROUND_5_1_SOFT;
-        break;
-    case 5:
-        attrlist[5] = ALC_SURROUND_7_1_SOFT;
-        break;
+    attrlist[attrIdx++] = ALC_OUTPUT_MODE_SOFT;
+    {
+        ALint hrtfMode = ALC_FALSE;
+        switch (s_speaker_type->integer) {
+        default:
+        case 0:
+            attrlist[attrIdx++] = ALC_STEREO_SOFT;
+            break;
+        case 1:
+            attrlist[attrIdx++] = ALC_STEREO_HRTF_SOFT;
+            hrtfMode            = ALC_DONT_CARE_SOFT;
+            break;
+        case 2:
+            attrlist[attrIdx++] = ALC_SURROUND_5_1_SOFT;
+            break;
+        case 3:
+            attrlist[attrIdx++] = ALC_QUAD_SOFT;
+            break;
+        case 4:
+            attrlist[attrIdx++] = ALC_SURROUND_5_1_SOFT;
+            break;
+        case 5:
+            attrlist[attrIdx++] = ALC_SURROUND_7_1_SOFT;
+            break;
+        }
+        attrlist[attrIdx++] = ALC_HRTF_SOFT;
+        attrlist[attrIdx++] = hrtfMode;
     }
 #else
 #    pragma message("OpenAL: ALC_OUTPUT_MODE_SOFT unavailable")
@@ -392,18 +635,16 @@ static bool S_OPENAL_InitContext()
     Com_Printf(
         "OpenAL: ALC_OUTPUT_MODE_SOFT is unavailable. The speaker type will be ignored, fallback to normal stereo.\n"
     );
-    attrlist[4] = 0;
-    attrlist[5] = 0;
 #endif
 
 #ifdef ALC_SOFT_output_limiter
     /* `s_limiter 1' turns on the device brickwall the old code asked for and then refused (Ratio=inf, AutoPostGain, AutoDeclip, 1 ms look-ahead).  Its
        ceiling is the output format's full scale less the dither headroom, not a tuned -1 dBTP -- that would need master pre-gain.  This stops clipping; the mixer does the shaping. */
-    attrlist[8]  = ALC_OUTPUT_LIMITER_SOFT;
-    attrlist[9]  = (SndMix_LimiterWanted() && SndMix_Enabled()) ? ALC_TRUE : ALC_FALSE;
+    attrlist[attrIdx++] = ALC_OUTPUT_LIMITER_SOFT;
+    attrlist[attrIdx++] = (SndMix_LimiterWanted() && SndMix_Enabled()) ? ALC_TRUE : ALC_FALSE;
 #endif
-    attrlist[10] = 0;
-    attrlist[11] = 0;
+    attrlist[attrIdx++] = 0;
+    attrlist[attrIdx++] = 0;
 
     Com_Printf("OpenAL: Creating AL context...\n");
     al_context_id = qalcCreateContext(al_device, attrlist);
@@ -559,7 +800,7 @@ qboolean S_OPENAL_Init()
 
     s_milesdriver            = Cvar_Get("s_milesdriver", "auto", CVAR_SOUND_LATCH | CVAR_ARCHIVE);
     s_openaldevice           = Cvar_Get("s_openaldevice", "", CVAR_SOUND_LATCH);
-    s_reverb                 = Cvar_Get("s_reverb", "0", CVAR_SOUND_LATCH | CVAR_ARCHIVE);
+    s_reverb                 = Cvar_Get("s_reverb", "1", CVAR_SOUND_LATCH | CVAR_ARCHIVE);
     s_show_cpu               = Cvar_Get("s_show_cpu", "0", 0);
     s_show_num_active_sounds = Cvar_Get("s_show_num_active_sounds", "0", 0);
     s_show_sounds            = Cvar_Get("s_show_sounds", "0", 0);
@@ -605,7 +846,8 @@ qboolean S_OPENAL_Init()
         return false;
     }
 
-    s_bReverbWanted = (s_reverb->integer == 1);
+    s_bReverbWanted    = (s_reverb->integer != 0);
+    s_bReverbCapable   = S_OPENAL_InitEFX();
     s_reverb->modified = false;
 
     al_current_volume = 1.0f;
@@ -625,7 +867,7 @@ qboolean S_OPENAL_Init()
 
         for (resamplerIdx = 0; resamplerIdx < numResamplers; resamplerIdx++) {
             const ALchar *resamplerName = qalGetStringiSOFT(AL_RESAMPLER_NAME_SOFT, resamplerIdx);
-            if (Q_stristr(resamplerName, "spline")) {
+            if (resamplerName && Q_stristr(resamplerName, "spline")) {
                 Com_Printf("OpenAL: Using %s as the resampler.\n", resamplerName);
                 al_resampler_index = resamplerIdx;
                 break;
@@ -2371,7 +2613,7 @@ static int S_OPENAL_SpatializeStereoSound(const vec3_t listener_origin, const ve
 static void S_OPENAL_reverb(int iChannel, int iReverbType, float fReverbLevel)
 {
     // the 32-clamp at 0x001EFDD0 sits in the second-provider branch that never runs.
-    if (iChannel >= s_iNumChannels3D) {
+    if (iChannel < 0 || iChannel >= s_iNumChannels3D) {
         return;
     }
 
@@ -2385,17 +2627,26 @@ static void S_OPENAL_reverb(int iChannel, int iReverbType, float fReverbLevel)
 
     const float fEffectVolume = fReverbLevel * s_reverbTable[iReverbType];
 
+#ifdef HAVE_OPENAL_EFX
+    S_OPENAL_ApplyEFXPreset(iReverbType, fEffectVolume);
+
+    openal_channel *pChannel = openal.channel[iChannel];
+    if (pChannel && pChannel->source && qalSource3i) {
+        const ALint slot = (s_bReverbWanted && s_bReverbCapable && al_reverb_slot && fEffectVolume > 0.001f)
+                               ? (ALint)al_reverb_slot
+                               : (ALint)AL_EFFECTSLOT_NULL;
+        qalSource3i(pChannel->source, AL_AUXILIARY_SEND_FILTER, slot, 0, AL_FILTER_NULL);
+        qalGetError();
+    }
+#else
     (void)fEffectVolume;
+#endif
 }
 
 void S_OPENAL_SetReverb(int iType, float fLevel)
 {
     s_fReverbLevel = fLevel;
     s_iReverbType  = iType;
-
-    if (!s_bReverbWanted) {
-        return;
-    }
 
     if (!s_bReverbCapable) {
         return;
@@ -2577,12 +2828,13 @@ void S_OPENAL_Update()
     if (s_reverb->modified) {
         s_reverb->modified = false;
 
-        s_bReverbWanted = (s_reverb->integer == 1);
+        s_bReverbWanted = (s_reverb->integer != 0);
 
         if (s_bReverbWanted) {
             S_OPENAL_SetReverb(s_iReverbType, s_fReverbLevel);
         } else {
-            S_OPENAL_SetReverb(0, 0);
+            S_OPENAL_ApplyEFXPreset(s_iReverbType, 0.0f);
+            S_OPENAL_SetReverb(s_iReverbType, 0.0f);
         }
     }
 
@@ -4169,7 +4421,7 @@ void S_RawSamples(
         if (queuedNow == 0 && s_rawSamplesFed > s_rawSamplesPlayed) {
             s_rawUnderruns++;
             if (s_rawUnderruns <= 20) {
-                Com_Printf("[GLES3:snd] raw stream underrun #%d (fed=%u played=%u rate=%d)\n",
+                Com_Printf("[OpenAL] raw stream underrun #%d (fed=%u played=%u rate=%d)\n",
                            s_rawUnderruns, s_rawSamplesFed, s_rawSamplesPlayed, s_rawRate);
             }
         }

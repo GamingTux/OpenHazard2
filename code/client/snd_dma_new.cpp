@@ -93,7 +93,7 @@ void S_Init(qboolean full_startup)
     s_dialogVolume   = Cvar_Get("s_dialogvolume", "0.96", CVAR_ARCHIVE);
     s_sfxVolume      = Cvar_Get("s_sfxvolume", "0.60", CVAR_ARCHIVE);
     s_combatVolume   = Cvar_Get("s_combatvolume", "0.60", CVAR_ARCHIVE);
-    s_khz            = Cvar_Get("s_khz", "44", CVAR_ARCHIVE | CVAR_SOUND_LATCH);
+    s_khz            = Cvar_Get("s_khz", "48", CVAR_ARCHIVE | CVAR_SOUND_LATCH);
     s_loadas8bit     = Cvar_Get("s_loadas8bit", "0", CVAR_ARCHIVE | CVAR_LATCH);
     s_show           = Cvar_Get("s_show", "0", CVAR_CHEAT);
 
@@ -360,6 +360,7 @@ void S_EndRegistration()
         }
 
         if (sfx->registration_sequence && sfx->registration_sequence != s_registrationSequence) {
+            S_OPENAL_NukeBuffer(&sfx->buffer);
             if (sfx->data) {
                 Z_Free(sfx->data);
             }

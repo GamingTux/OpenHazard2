@@ -1986,6 +1986,12 @@ static settingsRow_s s_videoRows[] = {
     {NULL, "FPS Counter", "cg_drawFPS", "CheckBox",
      {{0}}, 0, 0, 0, 0, NULL, 0, "The frames-per-second readout in the corner"},
 
+    {NULL, "Anti-Aliasing", "r_ext_multisample", "SwitchBox",
+     {{"$$Off$$", "set r_ext_multisample 0", "0"},
+      {"2x MSAA", "set r_ext_multisample 2", "2"},
+      {"4x MSAA", "set r_ext_multisample 4", "4"}},
+     3, 0, 0, 0, NULL, 1, "Hardware multisample edge smoothing.  Changing it restarts the renderer."},
+
     /* Cut, both targets: Simple Lighting (r_light_simple), Simple Lighting Reach
        (r_light_simple_dist) and Vertex Lighting (r_vertexLight) are off the page.  They
        are the flat-light path and the page offers the lit one; the cvars stay registered
@@ -2011,6 +2017,11 @@ static settingsRow_s s_videoRows[] = {
      {{"$$None$$", "set r_flares 0", "0"},
       {"$$Precise$$", "set r_flares 2", "2"}},
      2, 0, 0, 0, NULL, 0, "The light halos"},
+
+    {NULL, "Direct-FX", "r_directFx", "SwitchBox",
+     {{"Classic", "set r_directFx 0", "0"},
+      {"Enhanced", "set r_directFx 1", "1"}},
+     2, 0, 0, 0, NULL, 0, "OpenHazard2 zero-FBO lighting, bloom halos, light shafts & atmosphere (F8)."},
 
     {"Effects & Detail", "Geometry Detail", "r_subdivisions", "SwitchBox",
      {{"$$Low$$", "set r_subdivisions 8", "8"},

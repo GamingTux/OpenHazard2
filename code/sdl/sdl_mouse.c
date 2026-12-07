@@ -39,9 +39,11 @@ void IN_GetMousePosition(int *x, int *y) {
 void IN_FreeCursor(void) {
     if (cursor) {
         SDL_FreeCursor(cursor);
+        cursor = NULL;
     }
     if (cursor_surface) {
         SDL_FreeSurface(cursor_surface);
+        cursor_surface = NULL;
     }
 }
 

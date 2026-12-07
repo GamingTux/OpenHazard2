@@ -3608,7 +3608,7 @@ qhandle_t RE_RegisterShaderNoMip( const char *name ) {
 
 qhandle_t RE_RefreshShaderNoMip(const char* name) {
 	shader_t* sh;
-	char strippedName[64];
+	char strippedName[MAX_QPATH];
 	int hash;
 
 	if (!name || !*name) {
@@ -3625,14 +3625,15 @@ qhandle_t RE_RefreshShaderNoMip(const char* name) {
 				image_t* image;
 
 				sh = currentShader->shader;
-				if (!sh) {
+				if (!sh || sh->defaultShader || !sh->unfoggedStages[0]) {
 					/* retail @0x0003E040 answers 0 for a shader this registration has not re-parsed yet; R_SetupShaders cleared the cache, so the old code read bundle[0] through a null shader_t */
+					currentShader = NULL;
 					return 0;
 				}
 				image = sh->unfoggedStages[0]->bundle[0].image[0];
 				currentShader = NULL;
 
-				if (image) {
+				if (image && image->imgName[0] != '*') {
 					sh->unfoggedStages[0]->bundle[0].image[0] = R_RefreshImageFileOld(
 						image->imgName,
 						image->numMipmaps,

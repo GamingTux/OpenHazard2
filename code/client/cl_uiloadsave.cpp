@@ -151,7 +151,10 @@ void UIFAKKLoadGameClass::SetupFiles(void)
             continue;
         }
 
-        FS_Read(&save, sizeof(savegamestruct_t), f);
+        if (FS_Read(&save, sizeof(savegamestruct_t), f) != (int)sizeof(savegamestruct_t)) {
+            FS_FCloseFile(f);
+            continue;
+        }
         FS_FCloseFile(f);
 
 
@@ -338,8 +341,13 @@ str FAKKLoadGameItem::getListItemString(int which) const
             char   buffer[2048];
 
             time = atol(strings[2]);
-            strftime(buffer, sizeof(buffer), "%a %b %d %Y %H:%M:%S", localtime(&time));
-            itemstring = buffer;
+            struct tm *tmVal = localtime(&time);
+            if (tmVal) {
+                strftime(buffer, sizeof(buffer), "%a %b %d %Y %H:%M:%S", tmVal);
+                itemstring = buffer;
+            } else {
+                itemstring = strings[2];
+            }
         }
         break;
     }

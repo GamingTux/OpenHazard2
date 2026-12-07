@@ -214,6 +214,7 @@ extern "C" {
 
     qboolean S_OPENAL_Init();
     void     S_OPENAL_Shutdown();
+    void     S_OPENAL_NukeBuffer(ALuint *bufptr);
     void     S_OPENAL_StartSound(
             const vec3_t vOrigin,
             int          iEntNum,

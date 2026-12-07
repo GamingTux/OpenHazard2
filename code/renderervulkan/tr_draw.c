@@ -706,8 +706,9 @@ void Draw_StretchPic(float x, float y, float w, float h, float s1, float t1, flo
 	}
 
 	if (w <= 0) {
-		w = shader->unfoggedStages[0]->bundle[0].image[0]->width;
-		h = shader->unfoggedStages[0]->bundle[0].image[0]->height;
+		image_t *img = shader->unfoggedStages[0]->bundle[0].image[0];
+		w = (float)(img->logicalWidth > 0 ? img->logicalWidth : img->width);
+		h = (float)(img->logicalHeight > 0 ? img->logicalHeight : img->height);
 	}
 
 	{
@@ -733,8 +734,9 @@ void Draw_StretchPic2(float x, float y, float w, float h, float s1, float t1, fl
 	}
 
 	if (w <= 0) {
-		w = shader->unfoggedStages[0]->bundle[0].image[0]->width;
-		h = shader->unfoggedStages[0]->bundle[0].image[0]->height;
+		image_t *img = shader->unfoggedStages[0]->bundle[0].image[0];
+		w = (float)(img->logicalWidth > 0 ? img->logicalWidth : img->width);
+		h = (float)(img->logicalHeight > 0 ? img->logicalHeight : img->height);
 	}
 
 	{
@@ -762,12 +764,16 @@ void Draw_TilePic(float x, float y, float w, float h, qhandle_t hShader) {
 	}
 
 	if (w <= 0) {
-		w = shader->unfoggedStages[0]->bundle[0].image[0]->width;
-		h = shader->unfoggedStages[0]->bundle[0].image[0]->height;
+		image_t *img = shader->unfoggedStages[0]->bundle[0].image[0];
+		w = (float)(img->logicalWidth > 0 ? img->logicalWidth : img->width);
+		h = (float)(img->logicalHeight > 0 ? img->logicalHeight : img->height);
 	}
 
-	picw = shader->unfoggedStages[0]->bundle[0].image[0]->uploadWidth;
-	pich = shader->unfoggedStages[0]->bundle[0].image[0]->uploadHeight;
+	{
+		image_t *img = shader->unfoggedStages[0]->bundle[0].image[0];
+		picw = (float)(img->logicalWidth > 0 ? img->logicalWidth : img->uploadWidth);
+		pich = (float)(img->logicalHeight > 0 ? img->logicalHeight : img->uploadHeight);
+	}
 
 	{
 		tilePic2DCommand_t *cmd = R_GetCommandBuffer( sizeof( *cmd ) );
@@ -794,12 +800,16 @@ void Draw_TilePicOffset(float x, float y, float w, float h, qhandle_t hShader, i
 	}
 
 	if (w <= 0) {
-		w = shader->unfoggedStages[0]->bundle[0].image[0]->width;
-		h = shader->unfoggedStages[0]->bundle[0].image[0]->height;
+		image_t *img = shader->unfoggedStages[0]->bundle[0].image[0];
+		w = (float)(img->logicalWidth > 0 ? img->logicalWidth : img->width);
+		h = (float)(img->logicalHeight > 0 ? img->logicalHeight : img->height);
 	}
 
-	picw = shader->unfoggedStages[0]->bundle[0].image[0]->uploadWidth;
-	pich = shader->unfoggedStages[0]->bundle[0].image[0]->uploadHeight;
+	{
+		image_t *img = shader->unfoggedStages[0]->bundle[0].image[0];
+		picw = (float)(img->logicalWidth > 0 ? img->logicalWidth : img->uploadWidth);
+		pich = (float)(img->logicalHeight > 0 ? img->logicalHeight : img->uploadHeight);
+	}
 
 	{
 		tilePic2DCommand_t *cmd = R_GetCommandBuffer( sizeof( *cmd ) );

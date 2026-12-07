@@ -38,6 +38,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "tr_local.h"
+#include "../renderercommon/tr_hd_dims.h"
 #include "tr_hwtex.h"
 
 /*
@@ -1853,6 +1854,7 @@ image_t* R_CreateImageOld(
 
 	image->width = width;
 	image->height = height;
+	R_LookupHDOrigDims( name, width, height, &image->logicalWidth, &image->logicalHeight );
 	image->textureMode = textureMode;
 	image->wrapClampModeX = getGLClampType( VK_TWRAP_S, textureMode );
 	image->wrapClampModeY = getGLClampType( VK_TWRAP_T, textureMode );
@@ -3267,6 +3269,7 @@ void R_SetColorMappings( void ) {
 void	R_InitImages( void ) {
 	SMP_RLOAD_BEGIN( imginit );
 
+	R_ResetHDOrigDims();
 	Com_Memset(hashTable, 0, sizeof(hashTable));
 	Com_Memset(tr.images, 0, sizeof(tr.images));
 	tr.numImages = 0;

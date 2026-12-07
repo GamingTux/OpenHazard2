@@ -102,9 +102,13 @@ static qboolean S_ReadRIFFHeader(fileHandle_t file, snd_info_t *info)
 	int fmtlen = 0;
 	int bytealign;
 
-	FS_Read(dump, 12, file);
+	if (FS_Read(dump, 12, file) != 12 || memcmp(dump, "RIFF", 4) != 0 || memcmp(dump + 8, "WAVE", 4) != 0)
+	{
+		Com_Printf( S_COLOR_RED "ERROR: Not a valid RIFF/WAVE file\n");
+		return qfalse;
+	}
 
-	if((fmtlen = S_FindRIFFChunk(file, "fmt ")) < 0)
+	if((fmtlen = S_FindRIFFChunk(file, "fmt ")) < 16)
 	{
 		Com_Printf( S_COLOR_RED "ERROR: Couldn't find \"fmt\" chunk\n");
 		return qfalse;
@@ -117,12 +121,22 @@ static qboolean S_ReadRIFFHeader(fileHandle_t file, snd_info_t *info)
 	bytealign = FGetLittleShort(file);
 	bits = FGetLittleShort(file);
 
+	if (info->channels <= 0 || info->rate <= 0 || (bits != 4 && bits != 8 && bits != 16))
+	{
+		Com_Printf( S_COLOR_RED "ERROR: Unsupported WAV parameters (ch=%d rate=%d bits=%d)\n",
+				info->channels, info->rate, bits);
+		return qfalse;
+	}
 
-	info->width = bits / 8.0;
+	info->width = bits / 8.0f;
 	info->dataofs = 0;
-	if (bits == 16) {
+	if (bits == 16 || bits == 8) {
 		info->dataalign = 1;
 	} else {
+		if (bytealign <= 0 || bytealign / info->channels < 4) {
+			Com_Printf( S_COLOR_RED "ERROR: Invalid IMA-ADPCM block align (%d)\n", bytealign);
+			return qfalse;
+		}
 		info->dataalign = (bytealign / info->channels - 4) / 4 * 8 + 1;
 	}
 
@@ -132,12 +146,12 @@ static qboolean S_ReadRIFFHeader(fileHandle_t file, snd_info_t *info)
 		FS_Seek( file, fmtlen, FS_SEEK_CUR );
 	}
 
-	if( (info->size = S_FindRIFFChunk(file, "data")) < 0)
+	if( (info->size = S_FindRIFFChunk(file, "data")) <= 0)
 	{
 		Com_Printf( S_COLOR_RED "ERROR: Couldn't find \"data\" chunk\n");
 		return qfalse;
 	}
-	info->samples = (info->size / info->width) / info->channels;
+	info->samples = (int)((info->size / info->width) / info->channels);
 
 	return qtrue;
 }

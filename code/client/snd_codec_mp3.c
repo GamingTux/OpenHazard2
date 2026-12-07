@@ -332,24 +332,26 @@ int S_MP3_Decode(snd_stream_t* stream)
     madstream = &mp3info->madstream;
     madframe = &mp3info->madframe;
 
-    if (mad_frame_decode(madframe, madstream))
+    for (;;)
     {
+        if (!mad_frame_decode(madframe, madstream))
+        {
+            break;
+        }
         if (madstream->error == MAD_ERROR_BUFLEN)
         {
             retval = S_MP3_ReadData(stream, madstream, mp3info->encbuf, sizeof(mp3info->encbuf));
-
-            if (retval > 0)
-                retval = S_MP3_Decode(stream);
+            if (retval <= 0)
+                return retval;
         }
         else if (MAD_RECOVERABLE(madstream->error))
         {
             mad_stream_skip(madstream, madstream->skiplen);
-            return S_MP3_Decode(stream);
         }
         else
-            retval = -1;
-
-        return retval;
+        {
+            return -1;
+        }
     }
 
     if (madframe->header.layer != MAD_LAYER_III)
@@ -385,7 +387,7 @@ int S_MP3_Decode(snd_stream_t* stream)
 
         if (samplecount < pcm->length)
         {
-            int   newsize = (cursize > mp3info->buflen) ? cursize : mp3info->buflen;
+            int   newsize = mp3info->buflen + cursize;
             byte* newbuf = Z_Malloc(newsize);
 
             if (mp3info->pcmbuf)
@@ -423,8 +425,13 @@ snd_stream_t* S_MP3_CodecOpenStream(const char* filename)
     struct snd_codec_mp3_info* mp3info;
 
     stream = S_CodecUtilOpen(filename, &mp3_codec);
-    if (!stream || stream->length <= 0)
+    if (!stream)
         return NULL;
+    if (stream->length <= 0)
+    {
+        S_CodecUtilClose(&stream);
+        return NULL;
+    }
 
     if (S_MP3_Scanfile(stream) < 0)
     {

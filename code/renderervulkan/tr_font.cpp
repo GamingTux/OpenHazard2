@@ -84,8 +84,17 @@ static fontSglPool_t *SglPool(void)
 #define s_loadedFonts_sgl    (SglPool()->fonts)
 #define s_numLoadedFonts_sgl (SglPool()->num)
 
-// Retail has NO font teardown.  RE_Shutdown @0x0001A1E0 never touches the font
-void R_ShutdownFont() {}
+void R_ShutdownFont()
+{
+    if (s_fontPool) {
+        ri.Free(s_fontPool);
+        s_fontPool = NULL;
+    }
+    if (s_sglPool) {
+        ri.Free(s_sglPool);
+        s_sglPool = NULL;
+    }
+}
 
 void R_SetFontHeightScale(float scale)
 {

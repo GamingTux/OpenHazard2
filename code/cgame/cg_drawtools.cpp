@@ -140,7 +140,7 @@ void CG_DrawDisconnect(void)
     handle = cgi.R_RegisterShader("sysimg/2d/disconnected");
     x      = 544.0f * cgs.screenXScale;
     y      = 216.0f * cgs.screenYScale;
-    w      = 48.0f * cgs.screenXScale;
+    w      = 48.0f * cgs.screenYScale;
     h      = 48.0f * cgs.screenYScale;
 
     cgi.R_DrawStretchPic(x, y, w, h, 0, 0, 1, 1, handle);
@@ -431,9 +431,9 @@ void CG_DrawCrosshair()
     if (shader) {
         const float *crosshairOffset = cgi.get_crosshairoffset();
 
-        width  = 32.0f * cgs.uiHiResScale[0];
+        width  = 32.0f * cgs.uiHiResScale[1];
         height = 32.0f * cgs.uiHiResScale[1];
-        x      = ((float)cgs.glconfig.vidWidth - width) * 0.5f + crosshairOffset[0] * cgs.uiHiResScale[0];
+        x      = ((float)cgs.glconfig.vidWidth - width) * 0.5f + crosshairOffset[0] * cgs.uiHiResScale[1];
         y      = ((float)cgs.glconfig.vidHeight - height) * 0.5f + crosshairOffset[1] * cgs.uiHiResScale[1];
 
         cgi.R_SetColor(xhairColor);

@@ -283,7 +283,12 @@ static void IN_DeactivateMouse( qboolean isFullscreen )
 		SDL_SetRelativeMouseMode( SDL_FALSE );
 
 		if( SDL_GetWindowFlags( SDL_window ) & SDL_WINDOW_MOUSE_FOCUS )
-			SDL_WarpMouseInWindow( SDL_window, cls.glconfig.vidWidth / 2, cls.glconfig.vidHeight / 2 );
+		{
+			int winW = cls.glconfig.vidWidth;
+			int winH = cls.glconfig.vidHeight;
+			SDL_GetWindowSize( SDL_window, &winW, &winH );
+			SDL_WarpMouseInWindow( SDL_window, winW / 2, winH / 2 );
+		}
 
 		mouseActive = qfalse;
 	}
@@ -578,8 +583,8 @@ static keyNum_t IN_KeyFor( SDL_GameControllerButton sdlButton )
 #endif
 
 		default:
-			Com_Error(ERR_DROP, "IN_KeyFor: unhandled SDL button: %d", sdlButton);
-			break;
+			Com_DPrintf("IN_KeyFor: unhandled SDL button: %d\n", sdlButton);
+			return 0;
 	}
 
 	return 0;
@@ -672,10 +677,11 @@ static void IN_GamepadMove( void )
 
 	for (i = 0; i < SDL_CONTROLLER_AXIS_MAX; i++)
 	{
+		float threshold = Com_Clamp( 0.01f, 0.99f, in_joystickThreshold->value );
 		int axis = SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_LEFTX + i);
 		int oldAxis = stick_state.oldaaxes[i];
 
-		float f = ((float)abs(axis) / 32767.0f - in_joystickThreshold->value) / (1.0f - in_joystickThreshold->value);
+		float f = ((float)abs(axis) / 32767.0f - threshold) / (1.0f - threshold);
 
 		if (f < 0.0f)
 			f = 0.0f;
@@ -1053,18 +1059,18 @@ static void IN_ProcessEvents( void )
 
 						if( ( *c & 0x80 ) == 0 )
 							utf32 = *c++;
-						else if( ( *c & 0xE0 ) == 0xC0 ) 
+						else if( ( *c & 0xE0 ) == 0xC0 && c[1] != '\0' )
 						{
 							utf32 |= ( *c++ & 0x1F ) << 6;
 							utf32 |= ( *c++ & 0x3F );
 						}
-						else if( ( *c & 0xF0 ) == 0xE0 ) 
+						else if( ( *c & 0xF0 ) == 0xE0 && c[1] != '\0' && c[2] != '\0' )
 						{
 							utf32 |= ( *c++ & 0x0F ) << 12;
 							utf32 |= ( *c++ & 0x3F ) << 6;
 							utf32 |= ( *c++ & 0x3F );
 						}
-						else if( ( *c & 0xF8 ) == 0xF0 ) 
+						else if( ( *c & 0xF8 ) == 0xF0 && c[1] != '\0' && c[2] != '\0' && c[3] != '\0' )
 						{
 							utf32 |= ( *c++ & 0x07 ) << 18;
 							utf32 |= ( *c++ & 0x3F ) << 12;
@@ -1073,7 +1079,7 @@ static void IN_ProcessEvents( void )
 						}
 						else
 						{
-							Com_DPrintf( "Unrecognised UTF-8 lead byte: 0x%x\n", (unsigned int)*c );
+							Com_DPrintf( "Unrecognised or truncated UTF-8 sequence: 0x%x\n", (unsigned char)*c );
 							c++;
 						}
 
@@ -1186,22 +1192,24 @@ void Sys_SendKeyEvents( void )
 
 	loading = ( cls.state != CA_DISCONNECTED && cls.state != CA_ACTIVE );
 
-	cls.glconfig.isFullscreen = Cvar_VariableIntegerValue( "r_fullscreen" ) != 0;
+	{
+		qboolean isFullscreen = cls.glconfig.isFullscreen;
 
-	if( !cls.glconfig.isFullscreen && ( Key_GetCatcher( ) & KEYCATCH_CONSOLE ) )
-	{
-		IN_DeactivateMouse( cls.glconfig.isFullscreen );
+		if( !isFullscreen && ( Key_GetCatcher( ) & KEYCATCH_CONSOLE ) )
+		{
+			IN_DeactivateMouse( isFullscreen );
+		}
+		else if( !isFullscreen && loading )
+		{
+			IN_DeactivateMouse( isFullscreen );
+		}
+		else if( !( SDL_GetWindowFlags( SDL_window ) & SDL_WINDOW_INPUT_FOCUS ) )
+		{
+			IN_DeactivateMouse( isFullscreen );
+		}
+		else
+			IN_ActivateMouse( isFullscreen );
 	}
-	else if( !cls.glconfig.isFullscreen && loading )
-	{
-		IN_DeactivateMouse( cls.glconfig.isFullscreen );
-	}
-	else if( !( SDL_GetWindowFlags( SDL_window ) & SDL_WINDOW_INPUT_FOCUS ) )
-	{
-		IN_DeactivateMouse( cls.glconfig.isFullscreen );
-	}
-	else
-		IN_ActivateMouse( cls.glconfig.isFullscreen );
 
 	IN_ProcessEvents( );
 

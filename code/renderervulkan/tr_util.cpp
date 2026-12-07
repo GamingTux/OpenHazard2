@@ -199,6 +199,7 @@ void RB_Texcoord2fv(vec2_t st)
 int RE_GetShaderWidth(qhandle_t hShader)
 {
     shader_t *shader;
+    image_t  *img;
 
     if (hShader) {
         shader = R_GetShaderByHandle(hShader);
@@ -206,12 +207,14 @@ int RE_GetShaderWidth(qhandle_t hShader)
         shader = tr.defaultShader;
     }
 
-    return shader->unfoggedStages[0]->bundle[0].image[0]->uploadWidth;
+    img = shader->unfoggedStages[0]->bundle[0].image[0];
+    return (img->logicalWidth > 0) ? img->logicalWidth : img->uploadWidth;
 }
 
 int RE_GetShaderHeight(qhandle_t hShader)
 {
     shader_t *shader;
+    image_t  *img;
 
     if (hShader) {
         shader = R_GetShaderByHandle(hShader);
@@ -219,7 +222,8 @@ int RE_GetShaderHeight(qhandle_t hShader)
         shader = tr.defaultShader;
     }
 
-    return shader->unfoggedStages[0]->bundle[0].image[0]->uploadHeight;
+    img = shader->unfoggedStages[0]->bundle[0].image[0];
+    return (img->logicalHeight > 0) ? img->logicalHeight : img->uploadHeight;
 }
 
 const char *RE_GetShaderName(qhandle_t hShader)

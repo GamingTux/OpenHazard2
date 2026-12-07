@@ -270,7 +270,11 @@ void LoadSaveGameManager::readSaveFiles(void)
         }
 
         rec = new savegamestruct_t;
-        FS_Read(rec, sizeof(*rec), f);
+        if (FS_Read(rec, sizeof(*rec), f) != (int)sizeof(*rec)) {
+            FS_FCloseFile(f);
+            delete rec;
+            continue;
+        }
         FS_FCloseFile(f);
         m_saveGameList.AddObject(rec);
     }
@@ -299,7 +303,7 @@ void LoadSaveGameManager::deleteSaveGame(const str &name)
 {
     int i;
 
-    for (i = 1; i <= m_saveGameList.NumObjects(); i++) {
+    for (i = m_saveGameList.NumObjects(); i >= 1; i--) {
         savegamestruct_t *rec = m_saveGameList.ObjectAt(i);
 
         if (rec && !stricmp(name.c_str(), rec->saveName)) {
@@ -312,8 +316,9 @@ void LoadSaveGameManager::deleteSaveGame(const str &name)
 
 void LoadSaveGameManager::saveGame(void)
 {
-    time_t now;
-    char   buf[64];
+    static time_t s_lastSaveStamp = 0;
+    time_t        now;
+    char          buf[64];
 
     if (isDiskSpaceDangerouslyLow()) {
         displayLowSpaceError();
@@ -321,6 +326,10 @@ void LoadSaveGameManager::saveGame(void)
     }
 
     time(&now);
+    if (now <= s_lastSaveStamp) {
+        now = s_lastSaveStamp + 1;
+    }
+    s_lastSaveStamp = now;
     Com_sprintf(buf, sizeof(buf), LSM_CMD_SAVEGAME_AUTO, (int)now);
     Cbuf_ExecuteText(EXEC_NOW, buf);
 }
