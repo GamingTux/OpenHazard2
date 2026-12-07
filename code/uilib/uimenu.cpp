@@ -1962,9 +1962,9 @@ static settingsRow_s s_videoRows[] = {
 
     {NULL, "VSync", "r_swapInterval", "SwitchBox",
      {{"$$Off$$", "set r_swapInterval 0", "0"},
-      {"$$On$$", "set r_swapInterval 1", "1"},
-      {"Adaptive", "set r_swapInterval -1", "-1"}},
-     3, 0, 0, 0, NULL, 0, "Synchronize frame presentation with your display refresh rate."},
+      {"Mailbox", "set r_swapInterval 1", "1"},
+      {"FIFO", "set r_swapInterval 2", "2"}},
+     3, 0, 0, 0, NULL, 0, "Tear-free Mailbox triple-buffered VSync (default), strict FIFO, or Off."},
 
     {NULL, "Frame Rate Limit", "com_maxfps", "SwitchBox",
      {{"$$Off$$", "set com_maxfps 0", "0"},

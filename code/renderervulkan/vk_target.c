@@ -107,7 +107,7 @@ static qboolean VK_Target_DeferredClear( void )
 static VkSampleCountFlagBits VK_Target_PickSamples( void )
 {
 	cvar_t *cv = r_ext_multisample ? r_ext_multisample
-								   : ri.Cvar_Get( "r_ext_multisample", "4", CVAR_ARCHIVE | CVAR_LATCH );
+								   : ri.Cvar_Get( "r_ext_multisample", "2", CVAR_ARCHIVE | CVAR_LATCH );
 	int req = cv ? cv->integer : 0;
 	VkSampleCountFlags avail;
 

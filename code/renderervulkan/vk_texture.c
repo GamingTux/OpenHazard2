@@ -1910,7 +1910,7 @@ qboolean VK_Texture_Sampler( qboolean clamp, qboolean mipmap, qboolean linear, V
 			/* Default bilinear mipmapping (1x TMU fetch on VideoCore VII / TBDR;
 			   trilinear doubles TMU sample bandwidth). Set r_vkTrilinear 1 for trilinear. */
 			s_vkTrilinear = ri.Cvar_Get( "r_vkTrilinear", "0", CVAR_ARCHIVE );
-			s_vkAniso = ri.Cvar_Get( "r_ext_max_anisotropy", "2", CVAR_ARCHIVE );
+			s_vkAniso = ri.Cvar_Get( "r_ext_max_anisotropy", "8", CVAR_ARCHIVE );
 		}
 		trilinear = ( mipmap && s_vkTrilinear && s_vkTrilinear->integer ) ? qtrue : qfalse;
 		if ( mipmap && linear && vk.hasAnisotropy && s_vkAniso && s_vkAniso->value > 1.0f ) {
