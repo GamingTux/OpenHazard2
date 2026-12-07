@@ -293,7 +293,7 @@ void R_RegisterCvars( void )
 	r_atmosphere           = ri.Cvar_Get( "r_atmosphere", "1", CVAR_ARCHIVE );
 	r_atmosphereIntensity  = ri.Cvar_Get( "r_atmosphereIntensity", "0.50", CVAR_ARCHIVE );
 	r_vignette             = ri.Cvar_Get( "r_vignette", "0.12", CVAR_ARCHIVE );
-	r_ext_multisample      = ri.Cvar_Get( "r_ext_multisample", "2", CVAR_ARCHIVE | CVAR_LATCH );
+	r_ext_multisample      = ri.Cvar_Get( "r_ext_multisample", "4", CVAR_ARCHIVE | CVAR_LATCH );
 	r_ext_alpha_to_coverage = ri.Cvar_Get( "r_ext_alpha_to_coverage", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_light_ambientFudge = ri.Cvar_Get("r_light_ambientFudge", "0.7", 0);
 	r_light_emphasize = ri.Cvar_Get("r_light_emphasize", "0", 0);
