@@ -18,6 +18,15 @@
       "inherits": "base"
     },
     {
+      "name": "linux-pi5-vulkan",
+      "displayName": "Raspberry Pi 5 (ARM64 Cortex-A76), Vulkan renderer",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS_RELEASE": "-O3 -mcpu=cortex-a76+crypto -DNDEBUG",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -mcpu=cortex-a76+crypto -DNDEBUG"
+      }
+    },
+    {
       "name": "release",
       "displayName": "Desktop Release (Linux/Windows/macOS), Vulkan renderer",
       "inherits": "base"
@@ -34,6 +43,7 @@
   ],
   "buildPresets": [
     { "name": "linux-vulkan", "configurePreset": "linux-vulkan" },
+    { "name": "linux-pi5-vulkan", "configurePreset": "linux-pi5-vulkan" },
     { "name": "release", "configurePreset": "release" },
     { "name": "debug", "configurePreset": "debug" }
   ]

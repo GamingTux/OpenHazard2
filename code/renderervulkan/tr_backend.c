@@ -959,9 +959,25 @@ void RB_BeginDrawingView (void) {
 		   plane is written by the volume pass, which nothing here counts. */
 		if ( vk.depthWritten == qfalse ) {
 			attachments[0].aspectMask &= (uint32_t)~(uint32_t)VK_IMAGE_ASPECT_DEPTH_BIT;
-
-			if ( attachments[0].aspectMask == 0 ) {
+		}
+		if ( vk.stencilWritten == qfalse ) {
+			attachments[0].aspectMask &= (uint32_t)~(uint32_t)VK_IMAGE_ASPECT_STENCIL_BIT;
+		}
+		if ( attachments[0].aspectMask == 0 ) {
+			if ( count > 1 ) {
 				attachments[0] = attachments[1];
+			}
+			count--;
+		}
+
+		/* If LOAD_OP_CLEAR already painted the exact same colour and nothing has
+		   written colour yet this frame, elide the redundant full-screen clear quad. */
+		if ( colour && count > 0 && vk.colorWritten == qfalse && vk.colorClearOwed == qfalse
+			 && vk.clearColor[0] == vk.passClearColor[0]
+			 && vk.clearColor[1] == vk.passClearColor[1]
+			 && vk.clearColor[2] == vk.passClearColor[2]
+			 && vk.clearColor[3] == vk.passClearColor[3] ) {
+			if ( attachments[count - 1].aspectMask == VK_IMAGE_ASPECT_COLOR_BIT ) {
 				count--;
 			}
 		}

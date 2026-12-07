@@ -720,6 +720,7 @@ int TIKI_SkelBonesFromRecords(
     skelSolveChannel_t  torsoCh;
     skelSolveChannel_t *ch;
     const char         *boneName;
+    float               worldStack[128 * 7];
     float              *world;
     float               localQuat[4];
     float               localOffset[3];
@@ -804,11 +805,15 @@ int TIKI_SkelBonesFromRecords(
         return 0;
     }
 
-    world = (float *)Skel_Alloc(numBones * 7 * sizeof(float));
-    if (!world) {
-        return 0;
+    if (numBones <= 128) {
+        world = worldStack;
+    } else {
+        world = (float *)Skel_Alloc(numBones * 7 * sizeof(float));
+        if (!world) {
+            return 0;
+        }
     }
-    memset(world, 0, numBones * 7 * sizeof(float));
+    memset(world, 0, (size_t)numBones * 7 * sizeof(float));
 
 
     for (b = 0; b < numBones; b++) {
@@ -935,7 +940,9 @@ int TIKI_SkelBonesFromRecords(
     }
 
 
-    Skel_Free(world);
+    if (world != worldStack) {
+        Skel_Free(world);
+    }
     (void)pw;
     return numBones;
 }

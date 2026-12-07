@@ -41,8 +41,16 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "tr_local.h"
 #include "tr_program.h"
-
+#include "../qcommon/q_jobs.h"
 #include "../tiki/tiki_shared.h"
+
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#    include <arm_neon.h>
+#    define OH2_SIMD_NEON 1
+#elif defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#    include <emmintrin.h>
+#    define OH2_SIMD_SSE2 1
+#endif
 
 suninfo_t       s_sun;
 static vec3_t   ambientlight;
@@ -905,28 +913,169 @@ void RB_Light_FullbrightSphere(unsigned char *colors)
     }
 }
 
+typedef struct {
+    const float   *normals;
+    unsigned char *colors;
+    vec3_t         ambient;
+    vec3_t         bucket[6];
+} rbLightSphereCtx_t;
+
+static void RB_Light_SphereRange(void *vctx, int begin, int end)
+{
+    const rbLightSphereCtx_t *c      = (const rbLightSphereCtx_t *)vctx;
+    const float              *normal = c->normals + begin * 4;
+    unsigned char            *colors = c->colors + begin * 4;
+    const float               ambR = c->ambient[0], ambG = c->ambient[1], ambB = c->ambient[2];
+    const float               pxR = c->bucket[0][0], pxG = c->bucket[0][1], pxB = c->bucket[0][2];
+    const float               nxR = c->bucket[1][0], nxG = c->bucket[1][1], nxB = c->bucket[1][2];
+    const float               pyR = c->bucket[2][0], pyG = c->bucket[2][1], pyB = c->bucket[2][2];
+    const float               nyR = c->bucket[3][0], nyG = c->bucket[3][1], nyB = c->bucket[3][2];
+    const float               pzR = c->bucket[4][0], pzG = c->bucket[4][1], pzB = c->bucket[4][2];
+    const float               nzR = c->bucket[5][0], nzG = c->bucket[5][1], nzB = c->bucket[5][2];
+    int                       i = begin;
+
+#ifdef OH2_SIMD_NEON
+    const float32x4_t vZero = vdupq_n_f32(0.0f);
+    const float32x4_t v255  = vdupq_n_f32(255.0f);
+    const float32x4_t vAmbR = vdupq_n_f32(ambR), vAmbG = vdupq_n_f32(ambG), vAmbB = vdupq_n_f32(ambB);
+    const float32x4_t vPxR = vdupq_n_f32(pxR), vPxG = vdupq_n_f32(pxG), vPxB = vdupq_n_f32(pxB);
+    const float32x4_t vNxR = vdupq_n_f32(nxR), vNxG = vdupq_n_f32(nxG), vNxB = vdupq_n_f32(nxB);
+    const float32x4_t vPyR = vdupq_n_f32(pyR), vPyG = vdupq_n_f32(pyG), vPyB = vdupq_n_f32(pyB);
+    const float32x4_t vNyR = vdupq_n_f32(nyR), vNyG = vdupq_n_f32(nyG), vNyB = vdupq_n_f32(nyB);
+    const float32x4_t vPzR = vdupq_n_f32(pzR), vPzG = vdupq_n_f32(pzG), vPzB = vdupq_n_f32(pzB);
+    const float32x4_t vNzR = vdupq_n_f32(nzR), vNzG = vdupq_n_f32(nzG), vNzB = vdupq_n_f32(nzB);
+
+    for (; i + 4 <= end; i += 4, normal += 16, colors += 16) {
+        float32x4x4_t n4  = vld4q_f32(normal);
+        float32x4_t   nx  = n4.val[0];
+        float32x4_t   ny  = n4.val[1];
+        float32x4_t   nz  = n4.val[2];
+        uint32x4_t    mx  = vcltq_f32(nx, vZero);
+        uint32x4_t    my  = vcltq_f32(ny, vZero);
+        uint32x4_t    mz  = vcltq_f32(nz, vZero);
+        float32x4_t   ax  = vabsq_f32(nx);
+        float32x4_t   ay  = vabsq_f32(ny);
+        float32x4_t   az  = vabsq_f32(nz);
+
+        float32x4_t r = vAmbR;
+        float32x4_t g = vAmbG;
+        float32x4_t b = vAmbB;
+#    if defined(__aarch64__)
+        r = vfmaq_f32(r, ax, vbslq_f32(mx, vNxR, vPxR));
+        r = vfmaq_f32(r, ay, vbslq_f32(my, vNyR, vPyR));
+        r = vfmaq_f32(r, az, vbslq_f32(mz, vNzR, vPzR));
+
+        g = vfmaq_f32(g, ax, vbslq_f32(mx, vNxG, vPxG));
+        g = vfmaq_f32(g, ay, vbslq_f32(my, vNyG, vPyG));
+        g = vfmaq_f32(g, az, vbslq_f32(mz, vNzG, vPzG));
+
+        b = vfmaq_f32(b, ax, vbslq_f32(mx, vNxB, vPxB));
+        b = vfmaq_f32(b, ay, vbslq_f32(my, vNyB, vPyB));
+        b = vfmaq_f32(b, az, vbslq_f32(mz, vNzB, vPzB));
+#    else
+        r = vmlaq_f32(r, ax, vbslq_f32(mx, vNxR, vPxR));
+        r = vmlaq_f32(r, ay, vbslq_f32(my, vNyR, vPyR));
+        r = vmlaq_f32(r, az, vbslq_f32(mz, vNzR, vPzR));
+
+        g = vmlaq_f32(g, ax, vbslq_f32(mx, vNxG, vPxG));
+        g = vmlaq_f32(g, ay, vbslq_f32(my, vNyG, vPyG));
+        g = vmlaq_f32(g, az, vbslq_f32(mz, vNzG, vPzG));
+
+        b = vmlaq_f32(b, ax, vbslq_f32(mx, vNxB, vPxB));
+        b = vmlaq_f32(b, ay, vbslq_f32(my, vNyB, vPyB));
+        b = vmlaq_f32(b, az, vbslq_f32(mz, vNzB, vPzB));
+#    endif
+        uint32x4_t rInt = vcvtq_u32_f32(vminq_f32(vmaxq_f32(r, vZero), v255));
+        uint32x4_t gInt = vcvtq_u32_f32(vminq_f32(vmaxq_f32(g, vZero), v255));
+        uint32x4_t bInt = vcvtq_u32_f32(vminq_f32(vmaxq_f32(b, vZero), v255));
+
+        uint32x4_t rgba = vorrq_u32(
+            vorrq_u32(rInt, vshlq_n_u32(gInt, 8)),
+            vorrq_u32(vshlq_n_u32(bInt, 16), vdupq_n_u32(0xFF000000u))
+        );
+        vst1q_u32((uint32_t *)colors, rgba);
+    }
+#elif defined(OH2_SIMD_SSE2)
+    const __m128 vZero    = _mm_setzero_ps();
+    const __m128 v255     = _mm_set1_ps(255.0f);
+    const __m128 vSignBit = _mm_set1_ps(-0.0f);
+    const __m128 vAmbR = _mm_set1_ps(ambR), vAmbG = _mm_set1_ps(ambG), vAmbB = _mm_set1_ps(ambB);
+    const __m128 vPxR = _mm_set1_ps(pxR), vPxG = _mm_set1_ps(pxG), vPxB = _mm_set1_ps(pxB);
+    const __m128 vNxR = _mm_set1_ps(nxR), vNxG = _mm_set1_ps(nxG), vNxB = _mm_set1_ps(nxB);
+    const __m128 vPyR = _mm_set1_ps(pyR), vPyG = _mm_set1_ps(pyG), vPyB = _mm_set1_ps(pyB);
+    const __m128 vNyR = _mm_set1_ps(nyR), vNyG = _mm_set1_ps(nyG), vNyB = _mm_set1_ps(nyB);
+    const __m128 vPzR = _mm_set1_ps(pzR), vPzG = _mm_set1_ps(pzG), vPzB = _mm_set1_ps(pzB);
+    const __m128 vNzR = _mm_set1_ps(nzR), vNzG = _mm_set1_ps(nzG), vNzB = _mm_set1_ps(nzB);
+    const __m128i vAlpha = _mm_set1_epi32((int)0xFF000000u);
+
+    for (; i + 4 <= end; i += 4, normal += 16, colors += 16) {
+        __m128 n0 = _mm_loadu_ps(normal + 0);
+        __m128 n1 = _mm_loadu_ps(normal + 4);
+        __m128 n2 = _mm_loadu_ps(normal + 8);
+        __m128 n3 = _mm_loadu_ps(normal + 12);
+        _MM_TRANSPOSE4_PS(n0, n1, n2, n3);
+
+        __m128 mx = _mm_cmplt_ps(n0, vZero);
+        __m128 my = _mm_cmplt_ps(n1, vZero);
+        __m128 mz = _mm_cmplt_ps(n2, vZero);
+        __m128 ax = _mm_andnot_ps(vSignBit, n0);
+        __m128 ay = _mm_andnot_ps(vSignBit, n1);
+        __m128 az = _mm_andnot_ps(vSignBit, n2);
+
+        __m128 bxR = _mm_or_ps(_mm_and_ps(mx, vNxR), _mm_andnot_ps(mx, vPxR));
+        __m128 byR = _mm_or_ps(_mm_and_ps(my, vNyR), _mm_andnot_ps(my, vPyR));
+        __m128 bzR = _mm_or_ps(_mm_and_ps(mz, vNzR), _mm_andnot_ps(mz, vPzR));
+        __m128 r   = _mm_add_ps(vAmbR, _mm_add_ps(_mm_mul_ps(ax, bxR), _mm_add_ps(_mm_mul_ps(ay, byR), _mm_mul_ps(az, bzR))));
+
+        __m128 bxG = _mm_or_ps(_mm_and_ps(mx, vNxG), _mm_andnot_ps(mx, vPxG));
+        __m128 byG = _mm_or_ps(_mm_and_ps(my, vNyG), _mm_andnot_ps(my, vPyG));
+        __m128 bzG = _mm_or_ps(_mm_and_ps(mz, vNzG), _mm_andnot_ps(mz, vPzG));
+        __m128 g   = _mm_add_ps(vAmbG, _mm_add_ps(_mm_mul_ps(ax, bxG), _mm_add_ps(_mm_mul_ps(ay, byG), _mm_mul_ps(az, bzG))));
+
+        __m128 bxB = _mm_or_ps(_mm_and_ps(mx, vNxB), _mm_andnot_ps(mx, vPxB));
+        __m128 byB = _mm_or_ps(_mm_and_ps(my, vNyB), _mm_andnot_ps(my, vPyB));
+        __m128 bzB = _mm_or_ps(_mm_and_ps(mz, vNzB), _mm_andnot_ps(mz, vPzB));
+        __m128 b   = _mm_add_ps(vAmbB, _mm_add_ps(_mm_mul_ps(ax, bxB), _mm_add_ps(_mm_mul_ps(ay, byB), _mm_mul_ps(az, bzB))));
+
+        __m128i rInt = _mm_cvttps_epi32(_mm_min_ps(_mm_max_ps(r, vZero), v255));
+        __m128i gInt = _mm_cvttps_epi32(_mm_min_ps(_mm_max_ps(g, vZero), v255));
+        __m128i bInt = _mm_cvttps_epi32(_mm_min_ps(_mm_max_ps(b, vZero), v255));
+        __m128i rgba = _mm_or_si128(_mm_or_si128(rInt, _mm_slli_epi32(gInt, 8)), _mm_or_si128(_mm_slli_epi32(bInt, 16), vAlpha));
+        _mm_storeu_si128((__m128i *)colors, rgba);
+    }
+#endif
+
+    for (; i < end; i++, normal += 4, colors += 4) {
+        const float *bx = c->bucket[normal[0] < 0.0f];
+        const float *by = c->bucket[2 + (normal[1] < 0.0f)];
+        const float *bz = c->bucket[4 + (normal[2] < 0.0f)];
+        float        ax = fabsf(normal[0]);
+        float        ay = fabsf(normal[1]);
+        float        az = fabsf(normal[2]);
+        float        r  = ambR + ax * bx[0] + ay * by[0] + az * bz[0];
+        float        g  = ambG + ax * bx[1] + ay * by[1] + az * bz[1];
+        float        b  = ambB + ax * bx[2] + ay * by[2] + az * bz[2];
+
+        colors[0] = (unsigned char)(int)Q_min(Q_max(r, 0.0f), 255.0f);
+        colors[1] = (unsigned char)(int)Q_min(Q_max(g, 0.0f), 255.0f);
+        colors[2] = (unsigned char)(int)Q_min(Q_max(b, 0.0f), 255.0f);
+        colors[3] = 0xFF;
+    }
+}
+
 void RB_Light_Sphere(unsigned char *colors)
 {
-    int    i;
-    float *normal = tess.normal[0];
-    vec3_t *pBucket = backEnd.currentSphere->pointcolor;
-    float  *pAmbient = backEnd.currentSphere->ambient;
+    rbLightSphereCtx_t ctx;
 
-    for (i = 0; i < tess.numVertexes; i++, normal += 4, colors += 4) {
-        const float *bx = pBucket[normal[0] < 0.0f];
-        const float *by = pBucket[2 + (normal[1] < 0.0f)];
-        const float *bz = pBucket[4 + (normal[2] < 0.0f)];
-        float        ax = fabs(normal[0]);
-        float        ay = fabs(normal[1]);
-        float        az = fabs(normal[2]);
-        float        r  = pAmbient[0] + ax * bx[0] + ay * by[0] + az * bz[0];
-        float        g  = pAmbient[1] + ax * bx[1] + ay * by[1] + az * bz[1];
-        float        b  = pAmbient[2] + ax * bx[2] + ay * by[2] + az * bz[2];
+    ctx.normals = tess.normal[0];
+    ctx.colors  = colors;
+    VectorCopy(backEnd.currentSphere->ambient, ctx.ambient);
+    memcpy(ctx.bucket, backEnd.currentSphere->pointcolor, sizeof(ctx.bucket));
 
-        colors[0] = (unsigned char)(int)Q_min(r, 255.0f);
-        colors[1] = (unsigned char)(int)Q_min(g, 255.0f);
-        colors[2] = (unsigned char)(int)Q_min(b, 255.0f);
-        colors[3] = 0xFF;
+    if (tess.numVertexes >= 512) {
+        JobPool_ParallelRange(tess.numVertexes, 256, RB_Light_SphereRange, &ctx);
+    } else {
+        RB_Light_SphereRange(&ctx, 0, tess.numVertexes);
     }
 }
 
@@ -936,22 +1085,24 @@ void RB_Light_Sphere_ExactDLights(unsigned char *colors)
     float *normal   = tess.normal[0];
     float *xyz      = tess.xyz[0];
     vec3_t *pBucket = backEnd.currentSphere->pointcolor;
-    float  *pAmbient = backEnd.currentSphere->ambient;
+    const float ambR = backEnd.currentSphere->ambient[0];
+    const float ambG = backEnd.currentSphere->ambient[1];
+    const float ambB = backEnd.currentSphere->ambient[2];
     float   fOverbright = tr.overbrightMult;
 
     for (i = 0; i < tess.numVertexes; i++, normal += 4, xyz += 4, colors += 4) {
         const float *bx = pBucket[normal[0] < 0.0f];
         const float *by = pBucket[2 + (normal[1] < 0.0f)];
         const float *bz = pBucket[4 + (normal[2] < 0.0f)];
-        float        ax = fabs(normal[0]);
-        float        ay = fabs(normal[1]);
-        float        az = fabs(normal[2]);
+        float        ax = fabsf(normal[0]);
+        float        ay = fabsf(normal[1]);
+        float        az = fabsf(normal[2]);
         int          r, g, b;
         float        fr, fg, fb;
 
-        fr = Q_min(pAmbient[0] + ax * bx[0] + ay * by[0] + az * bz[0], 255.0f);
-        fg = Q_min(pAmbient[1] + ax * bx[1] + ay * by[1] + az * bz[1], 255.0f);
-        fb = Q_min(pAmbient[2] + ax * bx[2] + ay * by[2] + az * bz[2], 255.0f);
+        fr = Q_min(ambR + ax * bx[0] + ay * by[0] + az * bz[0], 255.0f);
+        fg = Q_min(ambG + ax * bx[1] + ay * by[1] + az * bz[1], 255.0f);
+        fb = Q_min(ambB + ax * bx[2] + ay * by[2] + az * bz[2], 255.0f);
 
         r = (int)fr;
         g = (int)fg;
@@ -983,7 +1134,7 @@ void RB_Light_Sphere_ExactDLights(unsigned char *colors)
                 if (d2 <= 0.0f) {
                     continue;
                 }
-                inv = 1.0f / sqrt(d2);
+                inv = 1.0f / sqrtf(d2);
                 fScale = fDot * (inv * (inv * (fScale * inv)));
             }
 

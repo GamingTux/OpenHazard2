@@ -30,6 +30,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "cl_cin.h"
 #include "../qcommon/q_jobs.h" 
 
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#    include <arm_neon.h>
+#    define OH2_SIMD_NEON 1
+#elif defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#    include <emmintrin.h>
+#    define OH2_SIMD_SSE2 1
+#endif
+
 
 #define MAXSIZE				8
 #define MINSIZE				4
@@ -344,14 +352,26 @@ static void blit8_32( byte *src, byte *dst, int spl  )
 
 static void blit4_32( byte *src, byte *dst, int spl  )
 {
+#ifdef OH2_SIMD_NEON
+	vst1q_u8(dst,           vld1q_u8(src));
+	vst1q_u8(dst + spl,     vld1q_u8(src + 16));
+	vst1q_u8(dst + spl * 2, vld1q_u8(src + 32));
+	vst1q_u8(dst + spl * 3, vld1q_u8(src + 48));
+#elif defined(OH2_SIMD_SSE2)
+	_mm_storeu_si128((__m128i *)(dst),           _mm_loadu_si128((const __m128i *)(src)));
+	_mm_storeu_si128((__m128i *)(dst + spl),     _mm_loadu_si128((const __m128i *)(src + 16)));
+	_mm_storeu_si128((__m128i *)(dst + spl * 2), _mm_loadu_si128((const __m128i *)(src + 32)));
+	_mm_storeu_si128((__m128i *)(dst + spl * 3), _mm_loadu_si128((const __m128i *)(src + 48)));
+#else
 	int i;
 
 	for(i = 0; i < 4; ++i)
 	{
-		memmove(dst, src, 16);
+		memcpy(dst, src, 16);
 		src += 16;
 		dst += spl;
 	}
+#endif
 }
 
 
@@ -1322,27 +1342,67 @@ static void CIN_ResampleCinematicRows( void *vctx, int begin, int end ) {
 	const cinResample_t	*c = (const cinResample_t *)vctx;
 	byte	*bc2 = c->dst + 1024 * begin;
 	const byte	*bc3 = c->src;
-	int		ix, iy, ic, iiy;
+	int		ix, iy;
 
 	if ( c->xm==2 && c->ym==2 ) {
 		for (iy = begin; iy<end; iy++) {
-			iiy = iy<<12;
+#if defined(OH2_SIMD_NEON) || defined(OH2_SIMD_SSE2)
+			const byte *row0 = bc3 + (iy << 12);
+			const byte *row1 = row0 + 2048;
+#endif
+#ifdef OH2_SIMD_NEON
+			for (ix = 0; ix < 2048; ix += 32, bc2 += 16) {
+				uint32x4x2_t r0 = vld2q_u32((const uint32_t *)(row0 + ix));
+				uint32x4x2_t r1 = vld2q_u32((const uint32_t *)(row1 + ix));
+				uint8x16_t   a  = vreinterpretq_u8_u32(r0.val[0]);
+				uint8x16_t   b  = vreinterpretq_u8_u32(r0.val[1]);
+				uint8x16_t   c0 = vreinterpretq_u8_u32(r1.val[0]);
+				uint8x16_t   d  = vreinterpretq_u8_u32(r1.val[1]);
+				uint16x8_t   lo = vaddq_u16(vaddl_u8(vget_low_u8(a), vget_low_u8(b)),
+				                            vaddl_u8(vget_low_u8(c0), vget_low_u8(d)));
+				uint16x8_t   hi = vaddq_u16(vaddl_u8(vget_high_u8(a), vget_high_u8(b)),
+				                            vaddl_u8(vget_high_u8(c0), vget_high_u8(d)));
+				vst1q_u8(bc2, vcombine_u8(vshrn_n_u16(lo, 2), vshrn_n_u16(hi, 2)));
+			}
+#elif defined(OH2_SIMD_SSE2)
+			for (ix = 0; ix < 2048; ix += 32, bc2 += 16) {
+				__m128i p0 = _mm_loadu_si128((const __m128i *)(row0 + ix));
+				__m128i p1 = _mm_loadu_si128((const __m128i *)(row0 + ix + 16));
+				__m128i q0 = _mm_loadu_si128((const __m128i *)(row1 + ix));
+				__m128i q1 = _mm_loadu_si128((const __m128i *)(row1 + ix + 16));
+				__m128i v0 = _mm_avg_epu8(p0, q0);
+				__m128i v1 = _mm_avg_epu8(p1, q1);
+				__m128i ev = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(v0), _mm_castsi128_ps(v1), _MM_SHUFFLE(2, 0, 2, 0)));
+				__m128i od = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(v0), _mm_castsi128_ps(v1), _MM_SHUFFLE(3, 1, 3, 1)));
+				_mm_storeu_si128((__m128i *)bc2, _mm_avg_epu8(ev, od));
+			}
+#else
+			int ic, iiy = iy<<12;
 			for (ix = 0; ix<2048; ix+=8) {
 				for(ic = ix;ic<(ix+4);ic++) {
 					*bc2=(bc3[iiy+ic]+bc3[iiy+4+ic]+bc3[iiy+2048+ic]+bc3[iiy+2048+4+ic])>>2;
 					bc2++;
 				}
 			}
+#endif
 		}
 	} else if ( c->xm==2 && c->ym==1 ) {
 		for (iy = begin; iy<end; iy++) {
-			iiy = iy<<11;
+#ifdef OH2_SIMD_NEON
+			const byte *row0 = bc3 + (iy << 11);
+			for (ix = 0; ix < 2048; ix += 32, bc2 += 16) {
+				uint32x4x2_t r0 = vld2q_u32((const uint32_t *)(row0 + ix));
+				vst1q_u8(bc2, vhaddq_u8(vreinterpretq_u8_u32(r0.val[0]), vreinterpretq_u8_u32(r0.val[1])));
+			}
+#else
+			int ic, iiy = iy<<11;
 			for (ix = 0; ix<2048; ix+=8) {
 				for(ic = ix;ic<(ix+4);ic++) {
 					*bc2=(bc3[iiy+ic]+bc3[iiy+4+ic])>>1;
 					bc2++;
 				}
 			}
+#endif
 		}
 	} else {
 		int	*buf2 = (int *)c->dst;

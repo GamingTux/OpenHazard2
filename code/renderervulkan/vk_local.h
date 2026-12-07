@@ -226,6 +226,9 @@ typedef struct {
 	   write depth is recorded, a view's depth clear re-writes 1.0 over values the
 	   pass already set, and the walk drops it. */
 	qboolean depthWritten;
+	qboolean colorWritten;
+	qboolean stencilWritten;
+	float passClearColor[4];
 	/* The swapchain pass's colour attachment opened with LOAD_OP_DONT_CARE
 	   (r_deferredClear), so the clear the pass used to do at RC_VK_BEGIN is owed
 	   to the first draw that writes colour: that draw records it with the value

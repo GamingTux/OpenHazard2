@@ -781,6 +781,7 @@ VkPipeline VK_Draw_Pipeline( const vkPipelineKey_t *key )
 	if ( key->depthTest && key->depthWrite ) {
 		vk.depthWritten = qtrue;
 	}
+	vk.colorWritten = qtrue;
 
 	h = VK_Draw_PipelineHash( key );
 

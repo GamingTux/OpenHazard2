@@ -84,7 +84,10 @@ struct openal_channel {
 
     qboolean bPendingStart;
 
-    float fObstruction;
+    float  fObstruction;
+    int    iNextObstructionTime;
+    vec3_t vLastObstructionOrigin;
+    vec3_t vLastObstructionListener;
 
     float fDistGain;
 

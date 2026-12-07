@@ -43,6 +43,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../corepp/tiki.h"
 #include "../corepp/vector.h"
 #include "../tiki/tiki_skan.h"
+#include "../qcommon/q_jobs.h"
+
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#    include <arm_neon.h>
+#    define OH2_SIMD_NEON 1
+#elif defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#    include <emmintrin.h>
+#    define OH2_SIMD_SSE2 1
+#endif
 
 
 #define LL(x) x = LittleLong(x)
@@ -223,13 +232,17 @@ void R_TikiRefreshShaders(dtiki_t *tiki)
     int             i, j;
     dtikisurface_t *psurface;
     shader_t       *sh;
+    qboolean        allResolved;
 
     if (!tiki) {
         return;
     }
 
-    tiki->shaderGen = tr.shaderGen;
+    if (tiki->shaderGen == tr.shaderGen) {
+        return;
+    }
 
+    allResolved = qtrue;
     for (i = 0; i < tiki->num_surfaces; i++) {
         psurface = &tiki->surfaces[i];
 
@@ -248,10 +261,17 @@ void R_TikiRefreshShaders(dtiki_t *tiki)
                     qfalse
                 );
                 psurface->hShader[j] = sh->index;
+                if (sh == tr.defaultShader) {
+                    allResolved = qfalse;
+                }
             } else {
                 psurface->hShader[j] = 0;
             }
         }
+    }
+
+    if (allResolved) {
+        tiki->shaderGen = tr.shaderGen;
     }
 }
 
@@ -1365,8 +1385,30 @@ void R_AddSkelSurfaces(trRefEntity_t *ent)
 
 }
 
-inline static void SkelVertGetNormal(skeletorVertex_t *vert, skelBoneCache_t *bone, vec3_t out)
+inline static void SkelVertGetNormal(const skeletorVertex_t *vert, const skelBoneCache_t *bone, vec3_t out)
 {
+#ifdef OH2_SIMD_NEON
+    float32x4_t r = vmulq_n_f32(vld1q_f32(bone->matrix[0]), vert->normal[0]);
+#    if defined(__aarch64__)
+    r = vfmaq_n_f32(r, vld1q_f32(bone->matrix[1]), vert->normal[1]);
+    r = vfmaq_n_f32(r, vld1q_f32(bone->matrix[2]), vert->normal[2]);
+#    else
+    r = vmlaq_n_f32(r, vld1q_f32(bone->matrix[1]), vert->normal[1]);
+    r = vmlaq_n_f32(r, vld1q_f32(bone->matrix[2]), vert->normal[2]);
+#    endif
+    out[0] = vgetq_lane_f32(r, 0);
+    out[1] = vgetq_lane_f32(r, 1);
+    out[2] = vgetq_lane_f32(r, 2);
+#elif defined(OH2_SIMD_SSE2)
+    __m128 r = _mm_mul_ps(_mm_loadu_ps(bone->matrix[0]), _mm_set1_ps(vert->normal[0]));
+    r        = _mm_add_ps(r, _mm_mul_ps(_mm_loadu_ps(bone->matrix[1]), _mm_set1_ps(vert->normal[1])));
+    r        = _mm_add_ps(r, _mm_mul_ps(_mm_loadu_ps(bone->matrix[2]), _mm_set1_ps(vert->normal[2])));
+    float tmp[4];
+    _mm_storeu_ps(tmp, r);
+    out[0] = tmp[0];
+    out[1] = tmp[1];
+    out[2] = tmp[2];
+#else
     out[0] = vert->normal[0] * bone->matrix[0][0] + vert->normal[1] * bone->matrix[1][0]
            + vert->normal[2] * bone->matrix[2][0];
 
@@ -1375,6 +1417,7 @@ inline static void SkelVertGetNormal(skeletorVertex_t *vert, skelBoneCache_t *bo
 
     out[2] = vert->normal[0] * bone->matrix[0][2] + vert->normal[1] * bone->matrix[1][2]
            + vert->normal[2] * bone->matrix[2][2];
+#endif
 }
 
 inline static void SkelMorphGetXyz(skeletorMorph_t *morph, int *morphcache, vec3_t out)
@@ -1382,8 +1425,35 @@ inline static void SkelMorphGetXyz(skeletorMorph_t *morph, int *morphcache, vec3
     VectorMA(out, *morphcache, morph->offset, out);
 }
 
-inline static void SkelWeightGetXyz(skelWeight_t *weight, skelBoneCache_t *bone, vec3_t out)
+inline static void SkelWeightGetXyz(const skelWeight_t *weight, const skelBoneCache_t *bone, vec3_t out)
 {
+#ifdef OH2_SIMD_NEON
+    float32x4_t p = vld1q_f32(bone->offset);
+#    if defined(__aarch64__)
+    p = vfmaq_n_f32(p, vld1q_f32(bone->matrix[0]), weight->offset[0]);
+    p = vfmaq_n_f32(p, vld1q_f32(bone->matrix[1]), weight->offset[1]);
+    p = vfmaq_n_f32(p, vld1q_f32(bone->matrix[2]), weight->offset[2]);
+#    else
+    p = vmlaq_n_f32(p, vld1q_f32(bone->matrix[0]), weight->offset[0]);
+    p = vmlaq_n_f32(p, vld1q_f32(bone->matrix[1]), weight->offset[1]);
+    p = vmlaq_n_f32(p, vld1q_f32(bone->matrix[2]), weight->offset[2]);
+#    endif
+    p = vmulq_n_f32(p, weight->boneWeight);
+    out[0] += vgetq_lane_f32(p, 0);
+    out[1] += vgetq_lane_f32(p, 1);
+    out[2] += vgetq_lane_f32(p, 2);
+#elif defined(OH2_SIMD_SSE2)
+    __m128 p = _mm_loadu_ps(bone->offset);
+    p        = _mm_add_ps(p, _mm_mul_ps(_mm_loadu_ps(bone->matrix[0]), _mm_set1_ps(weight->offset[0])));
+    p        = _mm_add_ps(p, _mm_mul_ps(_mm_loadu_ps(bone->matrix[1]), _mm_set1_ps(weight->offset[1])));
+    p        = _mm_add_ps(p, _mm_mul_ps(_mm_loadu_ps(bone->matrix[2]), _mm_set1_ps(weight->offset[2])));
+    p        = _mm_mul_ps(p, _mm_set1_ps(weight->boneWeight));
+    float tmp[4];
+    _mm_storeu_ps(tmp, p);
+    out[0] += tmp[0];
+    out[1] += tmp[1];
+    out[2] += tmp[2];
+#else
     out[0] += ((weight->offset[0] * bone->matrix[0][0] + weight->offset[1] * bone->matrix[1][0]
                 + weight->offset[2] * bone->matrix[2][0])
                + bone->offset[0])
@@ -1398,6 +1468,142 @@ inline static void SkelWeightGetXyz(skelWeight_t *weight, skelBoneCache_t *bone,
                 + weight->offset[2] * bone->matrix[2][2])
                + bone->offset[2])
             * weight->boneWeight;
+#endif
+}
+
+typedef struct {
+    const skeletorVertex_t **vertPtrs;
+    const skelBoneCache_t   *bones;
+    const int               *channelMap;
+    int                      numChannels;
+    float                    scale;
+    int                      baseVertex;
+    vec4_t                  *xyz;
+    vec4_t                  *normal;
+    vec2_t                 (*texCoords)[2];
+} rbSkelMeshCtx_t;
+
+static void RB_SkelSkinVertex(
+    const skeletorVertex_t *v,
+    const skelBoneCache_t  *bones,
+    const int              *channelMap,
+    int                     numChannels,
+    float                   scale,
+    float                  *outXyz,
+    float                  *outNormal,
+    float                  *outSt
+)
+{
+    const skelWeight_t    *weight;
+    const skelBoneCache_t *bone;
+    int                    weightNum;
+    int                    boneIdx;
+
+    weight  = (const skelWeight_t *)((const byte *)v + sizeof(skeletorVertex_t)
+                                     + sizeof(skeletorMorph_t) * v->numMorphs);
+    boneIdx = (channelMap && weight->boneIndex >= 0 && weight->boneIndex < numChannels)
+                ? channelMap[weight->boneIndex]
+                : weight->boneIndex;
+    bone    = &bones[boneIdx];
+
+#ifdef OH2_SIMD_NEON
+    {
+        float32x4_t n = vmulq_n_f32(vld1q_f32(bone->matrix[0]), v->normal[0]);
+#    if defined(__aarch64__)
+        n = vfmaq_n_f32(n, vld1q_f32(bone->matrix[1]), v->normal[1]);
+        n = vfmaq_n_f32(n, vld1q_f32(bone->matrix[2]), v->normal[2]);
+#    else
+        n = vmlaq_n_f32(n, vld1q_f32(bone->matrix[1]), v->normal[1]);
+        n = vmlaq_n_f32(n, vld1q_f32(bone->matrix[2]), v->normal[2]);
+#    endif
+        vst1q_f32(outNormal, n);
+
+        float32x4_t acc = vdupq_n_f32(0.0f);
+        for (weightNum = 0; weightNum < v->numWeights; weightNum++, weight++) {
+            int bi = (channelMap && weight->boneIndex >= 0 && weight->boneIndex < numChannels)
+                       ? channelMap[weight->boneIndex]
+                       : weight->boneIndex;
+            const skelBoneCache_t *wb = &bones[bi];
+            float32x4_t            p  = vld1q_f32(wb->offset);
+#    if defined(__aarch64__)
+            p   = vfmaq_n_f32(p, vld1q_f32(wb->matrix[0]), weight->offset[0]);
+            p   = vfmaq_n_f32(p, vld1q_f32(wb->matrix[1]), weight->offset[1]);
+            p   = vfmaq_n_f32(p, vld1q_f32(wb->matrix[2]), weight->offset[2]);
+            acc = vfmaq_n_f32(acc, p, weight->boneWeight);
+#    else
+            p   = vmlaq_n_f32(p, vld1q_f32(wb->matrix[0]), weight->offset[0]);
+            p   = vmlaq_n_f32(p, vld1q_f32(wb->matrix[1]), weight->offset[1]);
+            p   = vmlaq_n_f32(p, vld1q_f32(wb->matrix[2]), weight->offset[2]);
+            acc = vmlaq_n_f32(acc, p, weight->boneWeight);
+#    endif
+        }
+        vst1q_f32(outXyz, vmulq_n_f32(acc, scale));
+    }
+#elif defined(OH2_SIMD_SSE2)
+    {
+        __m128 n = _mm_mul_ps(_mm_loadu_ps(bone->matrix[0]), _mm_set1_ps(v->normal[0]));
+        n        = _mm_add_ps(n, _mm_mul_ps(_mm_loadu_ps(bone->matrix[1]), _mm_set1_ps(v->normal[1])));
+        n        = _mm_add_ps(n, _mm_mul_ps(_mm_loadu_ps(bone->matrix[2]), _mm_set1_ps(v->normal[2])));
+        _mm_storeu_ps(outNormal, n);
+
+        __m128 acc = _mm_setzero_ps();
+        for (weightNum = 0; weightNum < v->numWeights; weightNum++, weight++) {
+            int bi = (channelMap && weight->boneIndex >= 0 && weight->boneIndex < numChannels)
+                       ? channelMap[weight->boneIndex]
+                       : weight->boneIndex;
+            const skelBoneCache_t *wb = &bones[bi];
+            __m128                 p  = _mm_loadu_ps(wb->offset);
+            p   = _mm_add_ps(p, _mm_mul_ps(_mm_loadu_ps(wb->matrix[0]), _mm_set1_ps(weight->offset[0])));
+            p   = _mm_add_ps(p, _mm_mul_ps(_mm_loadu_ps(wb->matrix[1]), _mm_set1_ps(weight->offset[1])));
+            p   = _mm_add_ps(p, _mm_mul_ps(_mm_loadu_ps(wb->matrix[2]), _mm_set1_ps(weight->offset[2])));
+            acc = _mm_add_ps(acc, _mm_mul_ps(p, _mm_set1_ps(weight->boneWeight)));
+        }
+        _mm_storeu_ps(outXyz, _mm_mul_ps(acc, _mm_set1_ps(scale)));
+    }
+#else
+    {
+        vec3_t normal;
+        vec3_t out;
+        VectorClear(out);
+        SkelVertGetNormal(v, bone, normal);
+        for (weightNum = 0; weightNum < v->numWeights; weightNum++, weight++) {
+            int bi = (channelMap && weight->boneIndex >= 0 && weight->boneIndex < numChannels)
+                       ? channelMap[weight->boneIndex]
+                       : weight->boneIndex;
+            SkelWeightGetXyz(weight, &bones[bi], out);
+        }
+        outNormal[0] = normal[0];
+        outNormal[1] = normal[1];
+        outNormal[2] = normal[2];
+        outNormal[3] = 0.0f;
+        outXyz[0]    = out[0] * scale;
+        outXyz[1]    = out[1] * scale;
+        outXyz[2]    = out[2] * scale;
+        outXyz[3]    = 0.0f;
+    }
+#endif
+    outSt[0] = v->texCoords[0];
+    outSt[1] = v->texCoords[1];
+}
+
+static void RB_SkelMeshRange(void *vctx, int begin, int end)
+{
+    const rbSkelMeshCtx_t *c = (const rbSkelMeshCtx_t *)vctx;
+    int                    i;
+
+    for (i = begin; i < end; i++) {
+        int dst = c->baseVertex + i;
+        RB_SkelSkinVertex(
+            c->vertPtrs[i],
+            c->bones,
+            c->channelMap,
+            c->numChannels,
+            c->scale,
+            c->xyz[dst],
+            c->normal[dst],
+            c->texCoords[dst][0]
+        );
+    }
 }
 
 inline static void SkelWeightMorphGetXyz(skelWeight_t *weight, skelBoneCache_t *bone, vec3_t totalmorph, vec3_t out)
@@ -1895,38 +2101,48 @@ void RB_SkelMesh(skelSurfaceGame_t *sf)
             outNormal++;
         }
     } else {
-        for (vertNum = 0; vertNum < (int)render_count; vertNum++) {
-            vec3_t normal;
-            vec3_t out;
+        if (JobPool_Enabled() && render_count >= 512 && render_count <= TIKI_MAX_VERTEXES) {
+            const skeletorVertex_t *vertPtrs[TIKI_MAX_VERTEXES];
+            const skeletorVertex_t *vp = newVerts;
+            rbSkelMeshCtx_t         ctx;
 
-            VectorClear(out);
-            VectorClear(outXyz);
-
-            weight = (skelWeight_t *)((byte *)newVerts + sizeof(skeletorVertex_t)
-                                      + sizeof(skeletorMorph_t) * newVerts->numMorphs);
-
-            bone = &bones[RB_SKEL_BONE_INDEX(weight->boneIndex)];
-            SkelVertGetNormal(newVerts, bone, normal);
-
-            for (weightNum = 0; weightNum < newVerts->numWeights; weightNum++) {
-                bone = &bones[RB_SKEL_BONE_INDEX(weight->boneIndex)];
-
-                SkelWeightGetXyz(weight, bone, out);
-
-                weight++;
+            for (vertNum = 0; vertNum < (int)render_count; vertNum++) {
+                vertPtrs[vertNum] = vp;
+                vp = (const skeletorVertex_t *)((const byte *)vp + sizeof(skeletorVertex_t)
+                                                + sizeof(skeletorMorph_t) * vp->numMorphs
+                                                + sizeof(skelWeight_t) * vp->numWeights);
             }
 
-            VectorCopy(normal, *outNormal);
-            VectorScale(out, scale, outXyz);
+            ctx.vertPtrs    = vertPtrs;
+            ctx.bones       = bones;
+            ctx.channelMap  = boneMap;
+            ctx.numChannels = INT_MAX;
+            ctx.scale       = scale;
+            ctx.baseVertex  = baseVertex;
+            ctx.xyz         = tess.xyz;
+            ctx.normal      = tess.normal;
+            ctx.texCoords   = tess.texCoords;
 
-            tess.texCoords[baseVertex + vertNum][0][0] = newVerts->texCoords[0];
-            tess.texCoords[baseVertex + vertNum][0][1] = newVerts->texCoords[1];
+            JobPool_ParallelRange((int)render_count, 256, RB_SkelMeshRange, &ctx);
+        } else {
+            for (vertNum = 0; vertNum < (int)render_count; vertNum++) {
+                RB_SkelSkinVertex(
+                    newVerts,
+                    bones,
+                    boneMap,
+                    INT_MAX,
+                    scale,
+                    outXyz,
+                    *outNormal,
+                    tess.texCoords[baseVertex + vertNum][0]
+                );
 
-            newVerts = (skeletorVertex_t *)((byte *)newVerts + sizeof(skeletorVertex_t)
-                                            + sizeof(skeletorMorph_t) * newVerts->numMorphs
-                                            + sizeof(skelWeight_t) * newVerts->numWeights);
-            outXyz += 4;
-            outNormal++;
+                newVerts = (skeletorVertex_t *)((byte *)newVerts + sizeof(skeletorVertex_t)
+                                                + sizeof(skeletorMorph_t) * newVerts->numMorphs
+                                                + sizeof(skelWeight_t) * newVerts->numWeights);
+                outXyz += 4;
+                outNormal++;
+            }
         }
     }
 

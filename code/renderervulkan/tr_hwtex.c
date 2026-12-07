@@ -16,8 +16,17 @@ root, for more details.
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Modified 2026-10-04 for this port; the changes are listed in PROVENANCE.tsv.
 #include "tr_hwtex.h"
+#include "../qcommon/q_jobs.h"
 
 #include <string.h>
+
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#    include <arm_neon.h>
+#    define OH2_SIMD_NEON 1
+#elif defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#    include <emmintrin.h>
+#    define OH2_SIMD_SSE2 1
+#endif
 
 int SMP_SelectTexTranscode(int vkCoreMajor, int vkCoreMinor,
 							int hasS3tc, int hasEtc2Ext, int hasArbEs3,
@@ -740,48 +749,19 @@ static void etc2EncodeAlpha(const unsigned char rgba[64], unsigned char out[8])
 
 #define SMP_ASTC_MODE_2BIT 0x42u	
 
-static const int s_astcLvl2[4] = { 0, 21, 43, 64 };
+static const float s_astcLvl2F[4] = { 0.0f, 21.0f / 64.0f, 43.0f / 64.0f, 1.0f };
 
-static void astcApply(const int e0[4], const int e1[4], const int wVal[16], unsigned char out[64])
+static int astcRound255(float v)
 {
-	int i, k;
-
-	for (i = 0; i < 16; i++) {
-		for (k = 0; k < 4; k++) {
-			int c0 = (e0[k] << 8) | e0[k];
-			int c1 = (e1[k] << 8) | e1[k];
-			int c = (c0 * (64 - wVal[i]) + c1 * wVal[i] + 32) / 64;
-
-			out[i * 4 + k] = (unsigned char)(c >> 8);
-		}
-	}
+	if (v <= 0.0f) return 0;
+	if (v >= 255.0f) return 255;
+	return (int)(v + 0.5f);
 }
 
-static int astcError(const unsigned char a[64], const unsigned char b[64])
+static void astcEncodeCem12(const unsigned char rgba[64], unsigned char out[16])
 {
-	int i, e = 0;
-
-	for (i = 0; i < 64; i++) {
-		int d = (int)a[i] - (int)b[i];
-
-		e += d * d;
-	}
-	return e;
-}
-
-static int astcRound255(double v)
-{
-	if (v < 0) return 0;
-	if (v > 255) return 255;
-	return (int)(v + 0.5);
-}
-
-static int astcEncodeCem12(const unsigned char rgba[64], unsigned char out[16])
-{
-	double e0[4], e1[4];
-	int    wIdx[16], wVal[16], e0i[4], e1i[4], i, k, iter;
-	unsigned char tmp[64];
-	int    err;
+	float e0[4], e1[4];
+	int   wIdx[16], e0i[4], e1i[4], i, k, iter;
 
 	for (k = 0; k < 4; k++) {
 		int mn = 255, mx = 0;
@@ -792,65 +772,65 @@ static int astcEncodeCem12(const unsigned char rgba[64], unsigned char out[16])
 			if (v < mn) mn = v;
 			if (v > mx) mx = v;
 		}
-		e0[k] = mn;
-		e1[k] = mx;
+		e0[k] = (float)mn;
+		e1[k] = (float)mx;
 	}
 
 	for (iter = 0; iter < 2; iter++) {
-		double dir[4], dd = 0, s1 = 0, s2 = 0, s3 = 0, s4[4], s5[4], ne0[4], ne1[4];
+		float dir[4], dd = 0.0f, invDd, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+		float s4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		float s5[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		float ne0[4], ne1[4];
 
 		for (k = 0; k < 4; k++) {
 			dir[k] = e1[k] - e0[k];
 			dd += dir[k] * dir[k];
-			s4[k] = 0;
-			s5[k] = 0;
 		}
-		if (dd < 1.0) {
-			dd = 1.0;
+		if (dd < 1.0f) {
+			dd = 1.0f;
 		}
+		invDd = 1.0f / dd;
 
 		for (i = 0; i < 16; i++) {
-			double proj = 0, t, it, ot;
-			int    bestJ = 0;
-			double bestD = 1e30;
+			const unsigned char *px = &rgba[i * 4];
+			float proj = ((float)px[0] - e0[0]) * dir[0]
+			           + ((float)px[1] - e0[1]) * dir[1]
+			           + ((float)px[2] - e0[2]) * dir[2]
+			           + ((float)px[3] - e0[3]) * dir[3];
+			float t = proj * invDd;
+			int   bestJ;
+			float it, ot;
 
-			for (k = 0; k < 4; k++) {
-				proj += (rgba[i * 4 + k] - e0[k]) * dir[k];
-			}
-			t = proj / dd;
-			if (t < 0) t = 0;
-			if (t > 1) t = 1;
-			for (k = 0; k < 4; k++) {
-				double lvl = s_astcLvl2[k] / 64.0;
-				double d = t - lvl;
-
-				if (d < 0) d = -d;
-				if (d < bestD) {
-					bestD = d;
-					bestJ = k;
-				}
+			if (t <= 0.0f) {
+				bestJ = 0;
+			} else if (t >= 1.0f) {
+				bestJ = 3;
+			} else {
+				bestJ = (int)(t * 3.0f + 0.5f);
 			}
 			wIdx[i] = bestJ;
-			it = s_astcLvl2[bestJ] / 64.0;
-			ot = 1.0 - it;
+			it = s_astcLvl2F[bestJ];
+			ot = 1.0f - it;
 			s1 += ot * ot;
 			s2 += ot * it;
 			s3 += it * it;
-			for (k = 0; k < 4; k++) {
-				s4[k] += ot * rgba[i * 4 + k];
-				s5[k] += it * rgba[i * 4 + k];
-			}
+			s4[0] += ot * (float)px[0]; s5[0] += it * (float)px[0];
+			s4[1] += ot * (float)px[1]; s5[1] += it * (float)px[1];
+			s4[2] += ot * (float)px[2]; s5[2] += it * (float)px[2];
+			s4[3] += ot * (float)px[3]; s5[3] += it * (float)px[3];
 		}
 
 		{
-			double det = s1 * s3 - s2 * s2;
+			float det = s1 * s3 - s2 * s2;
+			float invDet;
 
-			if (det < 1e-6) {
+			if (det < 1e-6f) {
 				break;
 			}
+			invDet = 1.0f / det;
 			for (k = 0; k < 4; k++) {
-				ne0[k] = astcRound255((s4[k] * s3 - s5[k] * s2) / det);
-				ne1[k] = astcRound255((s1 * s5[k] - s2 * s4[k]) / det);
+				ne0[k] = (float)astcRound255((s4[k] * s3 - s5[k] * s2) * invDet);
+				ne1[k] = (float)astcRound255((s1 * s5[k] - s2 * s4[k]) * invDet);
 			}
 		}
 		if (ne0[0] == e0[0] && ne0[1] == e0[1] && ne0[2] == e0[2] && ne0[3] == e0[3] &&
@@ -864,12 +844,10 @@ static int astcEncodeCem12(const unsigned char rgba[64], unsigned char out[16])
 	}
 
 	if ((e1[0] + e1[1] + e1[2]) < (e0[0] + e0[1] + e0[2])) {
-		double tmpd;
-
 		for (k = 0; k < 4; k++) {
-			tmpd = e0[k];
+			float tmpf = e0[k];
 			e0[k] = e1[k];
-			e1[k] = tmpd;
+			e1[k] = tmpf;
 		}
 		for (i = 0; i < 16; i++) {
 			wIdx[i] = 3 - wIdx[i];
@@ -877,37 +855,30 @@ static int astcEncodeCem12(const unsigned char rgba[64], unsigned char out[16])
 	}
 
 	{
-		double dir[4], dd = 0;
+		float dir[4], dd = 0.0f, invDd;
 
 		for (k = 0; k < 4; k++) {
 			dir[k] = e1[k] - e0[k];
 			dd += dir[k] * dir[k];
 		}
-		if (dd < 1.0) {
-			dd = 1.0;
+		if (dd < 1.0f) {
+			dd = 1.0f;
 		}
+		invDd = 1.0f / dd;
 		for (i = 0; i < 16; i++) {
-			double proj = 0, t;
-			int    bestJ = 0;
-			double bestD = 1e30;
-
-			for (k = 0; k < 4; k++) {
-				proj += (rgba[i * 4 + k] - e0[k]) * dir[k];
+			const unsigned char *px = &rgba[i * 4];
+			float proj = ((float)px[0] - e0[0]) * dir[0]
+			           + ((float)px[1] - e0[1]) * dir[1]
+			           + ((float)px[2] - e0[2]) * dir[2]
+			           + ((float)px[3] - e0[3]) * dir[3];
+			float t = proj * invDd;
+			if (t <= 0.0f) {
+				wIdx[i] = 0;
+			} else if (t >= 1.0f) {
+				wIdx[i] = 3;
+			} else {
+				wIdx[i] = (int)(t * 3.0f + 0.5f);
 			}
-			t = proj / dd;
-			if (t < 0) t = 0;
-			if (t > 1) t = 1;
-			for (k = 0; k < 4; k++) {
-				double lvl = s_astcLvl2[k] / 64.0;
-				double d = t - lvl;
-
-				if (d < 0) d = -d;
-				if (d < bestD) {
-					bestD = d;
-					bestJ = k;
-				}
-			}
-			wIdx[i] = bestJ;
 		}
 	}
 
@@ -915,12 +886,6 @@ static int astcEncodeCem12(const unsigned char rgba[64], unsigned char out[16])
 		e0i[k] = astcRound255(e0[k]);
 		e1i[k] = astcRound255(e1[k]);
 	}
-	for (i = 0; i < 16; i++) {
-		wVal[i] = s_astcLvl2[wIdx[i]];
-	}
-
-	astcApply(e0i, e1i, wVal, tmp);
-	err = astcError(rgba, tmp);
 
 	{
 		unsigned long long lo = 0, hi = 0;
@@ -942,12 +907,11 @@ static int astcEncodeCem12(const unsigned char rgba[64], unsigned char out[16])
 			out[8 + i] = (unsigned char)((hi >> (8 * i)) & 0xFF);
 		}
 	}
-	return err;
 }
 
 static void astcEncode(const unsigned char rgba[64], unsigned char out[16])
 {
-	(void)astcEncodeCem12(rgba, out);
+	astcEncodeCem12(rgba, out);
 }
 
 void SMP_TranscodeRGBA(const unsigned char rgba[64], int target, unsigned char *dst)
@@ -1008,9 +972,9 @@ int SMP_MipLevelCount(int width, int height)
 
 void SMP_MipMap(unsigned char *in, int width, int height)
 {
-	int   i, j;
+	int            i, j;
 	unsigned char *out;
-	int   row;
+	int            row;
 
 	if (width == 1 && height == 1) {
 		return;
@@ -1022,8 +986,17 @@ void SMP_MipMap(unsigned char *in, int width, int height)
 	height >>= 1;
 
 	if (width == 0 || height == 0) {
-		width += height;	
-		for (i = 0; i < width; i++, out += 4, in += 8) {
+		width += height;
+		i = 0;
+#ifdef OH2_SIMD_NEON
+		for (; i + 4 <= width; i += 4, out += 16, in += 32) {
+			uint32x4x2_t px = vld2q_u32((const uint32_t *)in);
+			uint8x16_t   a  = vreinterpretq_u8_u32(px.val[0]);
+			uint8x16_t   b  = vreinterpretq_u8_u32(px.val[1]);
+			vst1q_u8(out, vhaddq_u8(a, b));
+		}
+#endif
+		for (; i < width; i++, out += 4, in += 8) {
 			out[0] = (unsigned char)((in[0] + in[4]) >> 1);
 			out[1] = (unsigned char)((in[1] + in[5]) >> 1);
 			out[2] = (unsigned char)((in[2] + in[6]) >> 1);
@@ -1033,7 +1006,35 @@ void SMP_MipMap(unsigned char *in, int width, int height)
 	}
 
 	for (i = 0; i < height; i++, in += row) {
-		for (j = 0; j < width; j++, out += 4, in += 8) {
+		j = 0;
+#ifdef OH2_SIMD_NEON
+		for (; j + 4 <= width; j += 4, out += 16, in += 32) {
+			uint32x4x2_t r0 = vld2q_u32((const uint32_t *)in);
+			uint32x4x2_t r1 = vld2q_u32((const uint32_t *)(in + row));
+			uint8x16_t   a  = vreinterpretq_u8_u32(r0.val[0]);
+			uint8x16_t   b  = vreinterpretq_u8_u32(r0.val[1]);
+			uint8x16_t   c  = vreinterpretq_u8_u32(r1.val[0]);
+			uint8x16_t   d  = vreinterpretq_u8_u32(r1.val[1]);
+			uint16x8_t   lo = vaddq_u16(vaddl_u8(vget_low_u8(a), vget_low_u8(b)),
+			                            vaddl_u8(vget_low_u8(c), vget_low_u8(d)));
+			uint16x8_t   hi = vaddq_u16(vaddl_u8(vget_high_u8(a), vget_high_u8(b)),
+			                            vaddl_u8(vget_high_u8(c), vget_high_u8(d)));
+			vst1q_u8(out, vcombine_u8(vshrn_n_u16(lo, 2), vshrn_n_u16(hi, 2)));
+		}
+#elif defined(OH2_SIMD_SSE2)
+		for (; j + 4 <= width; j += 4, out += 16, in += 32) {
+			__m128i p0 = _mm_loadu_si128((const __m128i *)(in + 0));
+			__m128i p1 = _mm_loadu_si128((const __m128i *)(in + 16));
+			__m128i q0 = _mm_loadu_si128((const __m128i *)(in + row + 0));
+			__m128i q1 = _mm_loadu_si128((const __m128i *)(in + row + 16));
+			__m128i v0 = _mm_avg_epu8(p0, q0);
+			__m128i v1 = _mm_avg_epu8(p1, q1);
+			__m128i ev = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(v0), _mm_castsi128_ps(v1), _MM_SHUFFLE(2, 0, 2, 0)));
+			__m128i od = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(v0), _mm_castsi128_ps(v1), _MM_SHUFFLE(3, 1, 3, 1)));
+			_mm_storeu_si128((__m128i *)out, _mm_avg_epu8(ev, od));
+		}
+#endif
+		for (; j < width; j++, out += 4, in += 8) {
 			out[0] = (unsigned char)((in[0] + in[4] + in[row + 0] + in[row + 4]) >> 2);
 			out[1] = (unsigned char)((in[1] + in[5] + in[row + 1] + in[row + 5]) >> 2);
 			out[2] = (unsigned char)((in[2] + in[6] + in[row + 2] + in[row + 6]) >> 2);
@@ -1072,31 +1073,65 @@ static void SMP_DecodeLevelToRGBA(const unsigned char *src, int dxt, int w, int 
 	}
 }
 
-static void SMP_EncodeLevelToBlocks(const unsigned char *rgba, int w, int h, int target,
-									 unsigned char *out)
-{
-	int bw = (w + 3) / 4;
-	int bh = (h + 3) / 4;
-	int bx, by, x, y, k;
+typedef struct {
+	const unsigned char *rgba;
+	unsigned char       *out;
+	int                  w;
+	int                  h;
+	int                  bw;
+	int                  target;
+} smpEncodeLevelCtx_t;
 
-	for (by = 0; by < bh; by++) {
-		for (bx = 0; bx < bw; bx++) {
+static void SMP_EncodeLevelRows(void *vctx, int begin, int end)
+{
+	const smpEncodeLevelCtx_t *c = (const smpEncodeLevelCtx_t *)vctx;
+	int                        by, bx, x, y;
+
+	for (by = begin; by < end; by++) {
+		for (bx = 0; bx < c->bw; bx++) {
 			unsigned char blockRGBA[64];
 
-			for (y = 0; y < 4; y++) {
-				for (x = 0; x < 4; x++) {
-					int tx = bx * 4 + x;
+			if (bx * 4 + 4 <= c->w && by * 4 + 4 <= c->h) {
+				const unsigned char *rowBase = c->rgba + ((size_t)(by * 4) * (size_t)c->w + (size_t)(bx * 4)) * 4;
+				size_t               stride  = (size_t)c->w * 4;
+				memcpy(blockRGBA + 0,  rowBase + 0 * stride, 16);
+				memcpy(blockRGBA + 16, rowBase + 1 * stride, 16);
+				memcpy(blockRGBA + 32, rowBase + 2 * stride, 16);
+				memcpy(blockRGBA + 48, rowBase + 3 * stride, 16);
+			} else {
+				for (y = 0; y < 4; y++) {
 					int ty = by * 4 + y;
-
-					if (tx >= w) tx = w - 1;
-					if (ty >= h) ty = h - 1;
-					for (k = 0; k < 4; k++) {
-						blockRGBA[(y * 4 + x) * 4 + k] = rgba[((size_t)ty * w + tx) * 4 + k];
+					if (ty >= c->h) ty = c->h - 1;
+					for (x = 0; x < 4; x++) {
+						int tx = bx * 4 + x;
+						if (tx >= c->w) tx = c->w - 1;
+						memcpy(&blockRGBA[(y * 4 + x) * 4],
+						       &c->rgba[((size_t)ty * (size_t)c->w + (size_t)tx) * 4], 4);
 					}
 				}
 			}
-			SMP_TranscodeRGBA(blockRGBA, target, out + (by * bw + bx) * SMP_TEXC_BLOCK_BYTES);
+			SMP_TranscodeRGBA(blockRGBA, c->target, c->out + (by * c->bw + bx) * SMP_TEXC_BLOCK_BYTES);
 		}
+	}
+}
+
+static void SMP_EncodeLevelToBlocks(const unsigned char *rgba, int w, int h, int target,
+									 unsigned char *out)
+{
+	smpEncodeLevelCtx_t ctx;
+	int                 bh = (h + 3) / 4;
+
+	ctx.rgba   = rgba;
+	ctx.out    = out;
+	ctx.w      = w;
+	ctx.h      = h;
+	ctx.bw     = (w + 3) / 4;
+	ctx.target = target;
+
+	if (bh >= 16) {
+		JobPool_ParallelRange(bh, 4, SMP_EncodeLevelRows, &ctx);
+	} else {
+		SMP_EncodeLevelRows(&ctx, 0, bh);
 	}
 }
 

@@ -656,6 +656,12 @@ qboolean VK_Frame_RecordBegin( int slot )
 	/* the pass's own LOAD_OP_CLEAR leaves every depth texel at 1.0, so the first
 	   view's depth clear is redundant until a draw can write depth */
 	vk.depthWritten = qfalse;
+	vk.colorWritten = qfalse;
+	vk.stencilWritten = qfalse;
+	vk.passClearColor[0] = vk.clearColor[0];
+	vk.passClearColor[1] = vk.clearColor[1];
+	vk.passClearColor[2] = vk.clearColor[2];
+	vk.passClearColor[3] = vk.clearColor[3];
 
 	/* DONT_CARE loads leave the colour plane undefined, so the value the pass
 	   clear would have written is remembered here and paid at the first colour

@@ -1481,7 +1481,8 @@ void S_OPENAL_StartSound(
     pChannel->fVolume = fVolume;
 
     pChannel->set_3d();
-    pChannel->fObstruction = 1.0f; 
+    pChannel->fObstruction         = 1.0f;
+    pChannel->iNextObstructionTime = 0;
     pChannel->fDistGain    = 1.0f; 
     pChannel->set_gain_3d(S_EF2_ChannelVolume(iEntChannel) * pChannel->fVolume);
 
@@ -1783,7 +1784,8 @@ static int S_OPENAL_Start3DLoopSound(
     pChan3D->set_sample_loop_count(0);
     pChan3D->fVolume = fVolumeToPlay;
     pChan3D->fDistGain = 1.0f; 
-    pChan3D->fObstruction = 1.0f;
+    pChan3D->fObstruction         = 1.0f;
+    pChan3D->iNextObstructionTime = 0;
     pChan3D->set_gain_3d(fVolumeToPlay);
     pChan3D->play();
 
@@ -2222,13 +2224,27 @@ void S_OPENAL_Respatialize(int iEntNum, const vec3_t vHeadPos, const vec3_t vAxi
         }
 
         if (pChannel->iEntNum != s_iListenerNumber) {
-            float fObstruction = 1.0f;
+            float fObstruction = pChannel->fObstruction;
             if (s_checkObstructions->integer) {
-                trace_t obTrace;
-                CM_BoxTrace(&obTrace, vListenerOrigin, vOrigin, vec3_origin, vec3_origin, 0, CONTENTS_SOLID, qfalse);
-                if (obTrace.fraction < 1.0f && !obTrace.startsolid) {
-                    fObstruction = 0.5f;
+                vec3_t dSrc, dLis;
+                float  moved2;
+                VectorSubtract(vOrigin, pChannel->vLastObstructionOrigin, dSrc);
+                VectorSubtract(vListenerOrigin, pChannel->vLastObstructionListener, dLis);
+                moved2 = DotProduct(dSrc, dSrc) + DotProduct(dLis, dLis);
+                if (pChannel->iNextObstructionTime == 0 || cls.realtime >= pChannel->iNextObstructionTime
+                    || moved2 > 64.0f) {
+                    trace_t obTrace;
+                    fObstruction = 1.0f;
+                    CM_BoxTrace(&obTrace, vListenerOrigin, vOrigin, vec3_origin, vec3_origin, 0, CONTENTS_SOLID, qfalse);
+                    if (obTrace.fraction < 1.0f && !obTrace.startsolid) {
+                        fObstruction = 0.5f;
+                    }
+                    VectorCopy(vOrigin, pChannel->vLastObstructionOrigin);
+                    VectorCopy(vListenerOrigin, pChannel->vLastObstructionListener);
+                    pChannel->iNextObstructionTime = cls.realtime + 66 + (i & 15) * 2;
                 }
+            } else {
+                fObstruction = 1.0f;
             }
             if (pChannel->fObstruction != fObstruction) {
                 pChannel->fObstruction = fObstruction;

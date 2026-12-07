@@ -119,7 +119,9 @@ if(USE_RENDERER_DLOPEN)
     target_compile_options(     ${RENDERER_VULKAN_BINARY} PRIVATE
                                 ${RENDERER_COMPILE_OPTIONS})
     if(NOT MSVC)
-        target_compile_options( ${RENDERER_VULKAN_BINARY} PRIVATE -fno-strict-aliasing)
+        target_compile_options( ${RENDERER_VULKAN_BINARY} PRIVATE
+            -fno-strict-aliasing
+            $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
     endif()
     target_link_options(        ${RENDERER_VULKAN_BINARY} PRIVATE ${RENDERER_LINK_OPTIONS})
 

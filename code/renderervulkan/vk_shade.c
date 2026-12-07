@@ -58,6 +58,14 @@ root, for more details.
 #include <string.h>
 #include <math.h>
 
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#    include <arm_neon.h>
+#    define OH2_SIMD_NEON 1
+#elif defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#    include <emmintrin.h>
+#    define OH2_SIMD_SSE2 1
+#endif
+
 /* vk_texture.c's own record of the created image: the source chain the loaders
    report and the number of levels the image was actually created with are two
    different numbers, and only the second one the sampler can reach. */
@@ -1234,6 +1242,9 @@ void VK_StencilState( qboolean test, int func, int ref, unsigned mask )
 {
 	s_shadowStateGen++;
 	s_shade.stencilTest = test;
+	if ( test ) {
+		vk.stencilWritten = qtrue;
+	}
 	s_shade.stencilFunc = func;
 	s_shade.stencilRef  = ref;
 	s_shade.stencilMask = mask;
@@ -2226,7 +2237,98 @@ typedef struct {
 static void VK_Stream_PackRange( void *vctx, int begin, int end )
 {
 	const vkPackCtx_t	*c = (const vkPackCtx_t *)vctx;
+	vkStreamVertex_t	*dst = c->verts + begin;
+	const vec4_t		*xyz = c->input->xyz + begin;
 	int					 i;
+
+	if ( c->normals && c->colors && c->tc0 && c->tcStride == 4 ) {
+		const float			*norm = c->normals + begin * 4;
+		const unsigned char	*col  = c->colors + begin * 4;
+		const float			*tc0  = c->tc0 + begin * 4;
+		const float			*tc1  = c->tc1 ? ( c->tc1 + begin * 4 ) : NULL;
+
+		if ( tc1 && tc1 == tc0 + 2 ) {
+			/* Fast path: contiguous tess.texCoords[i][0..1] (4 floats) + xyz + normal + color. */
+#ifdef OH2_SIMD_NEON
+			for ( i = begin; i < end; i++, dst++, xyz++, norm += 4, col += 4, tc0 += 4 ) {
+				float32x4_t vxyz = vsetq_lane_f32( 1.0f, vld1q_f32( *xyz ), 3 );
+				float32x4_t vnrm = vsetq_lane_f32( 0.0f, vld1q_f32( norm ), 3 );
+				float32x4_t vst  = vld1q_f32( tc0 );
+				uint32_t    c32;
+				memcpy( &c32, col, 4 );
+				vst1q_f32( dst->xyz, vxyz );
+				vst1q_f32( dst->normal, vnrm );
+				memcpy( dst->color, &c32, 4 );
+				vst1q_f32( dst->st[0], vst );
+			}
+#elif defined(OH2_SIMD_SSE2)
+			for ( i = begin; i < end; i++, dst++, xyz++, norm += 4, col += 4, tc0 += 4 ) {
+				__m128   vxyz = _mm_loadu_ps( *xyz );
+				__m128   vnrm = _mm_loadu_ps( norm );
+				__m128   vst  = _mm_loadu_ps( tc0 );
+				uint32_t c32;
+				memcpy( &c32, col, 4 );
+				_mm_storeu_ps( dst->xyz, vxyz );
+				dst->xyz[3] = 1.0f;
+				_mm_storeu_ps( dst->normal, vnrm );
+				dst->normal[3] = 0.0f;
+				memcpy( dst->color, &c32, 4 );
+				_mm_storeu_ps( dst->st[0], vst );
+			}
+#else
+			for ( i = begin; i < end; i++, dst++, xyz++, norm += 4, col += 4, tc0 += 4 ) {
+				vkStreamVertex_t tmp;
+				tmp.xyz[0] = (*xyz)[0]; tmp.xyz[1] = (*xyz)[1]; tmp.xyz[2] = (*xyz)[2]; tmp.xyz[3] = 1.0f;
+				tmp.normal[0] = norm[0]; tmp.normal[1] = norm[1]; tmp.normal[2] = norm[2]; tmp.normal[3] = 0.0f;
+				memcpy( tmp.color, col, 4 );
+				tmp.st[0][0] = tc0[0]; tmp.st[0][1] = tc0[1];
+				tmp.st[1][0] = tc0[2]; tmp.st[1][1] = tc0[3];
+				*dst = tmp;
+			}
+#endif
+			return;
+		} else if ( !tc1 ) {
+			/* Common single-texture stage fast path (no tc1). */
+#ifdef OH2_SIMD_NEON
+			for ( i = begin; i < end; i++, dst++, xyz++, norm += 4, col += 4, tc0 += 4 ) {
+				float32x4_t vxyz = vsetq_lane_f32( 1.0f, vld1q_f32( *xyz ), 3 );
+				float32x4_t vnrm = vsetq_lane_f32( 0.0f, vld1q_f32( norm ), 3 );
+				float32x4_t vst  = vcombine_f32( vld1_f32( tc0 ), vdup_n_f32( 0.0f ) );
+				uint32_t    c32;
+				memcpy( &c32, col, 4 );
+				vst1q_f32( dst->xyz, vxyz );
+				vst1q_f32( dst->normal, vnrm );
+				memcpy( dst->color, &c32, 4 );
+				vst1q_f32( dst->st[0], vst );
+			}
+#elif defined(OH2_SIMD_SSE2)
+			for ( i = begin; i < end; i++, dst++, xyz++, norm += 4, col += 4, tc0 += 4 ) {
+				__m128   vxyz = _mm_loadu_ps( *xyz );
+				__m128   vnrm = _mm_loadu_ps( norm );
+				uint32_t c32;
+				memcpy( &c32, col, 4 );
+				_mm_storeu_ps( dst->xyz, vxyz );
+				dst->xyz[3] = 1.0f;
+				_mm_storeu_ps( dst->normal, vnrm );
+				dst->normal[3] = 0.0f;
+				memcpy( dst->color, &c32, 4 );
+				dst->st[0][0] = tc0[0]; dst->st[0][1] = tc0[1];
+				dst->st[1][0] = 0.0f;   dst->st[1][1] = 0.0f;
+			}
+#else
+			for ( i = begin; i < end; i++, dst++, xyz++, norm += 4, col += 4, tc0 += 4 ) {
+				vkStreamVertex_t tmp;
+				tmp.xyz[0] = (*xyz)[0]; tmp.xyz[1] = (*xyz)[1]; tmp.xyz[2] = (*xyz)[2]; tmp.xyz[3] = 1.0f;
+				tmp.normal[0] = norm[0]; tmp.normal[1] = norm[1]; tmp.normal[2] = norm[2]; tmp.normal[3] = 0.0f;
+				memcpy( tmp.color, col, 4 );
+				tmp.st[0][0] = tc0[0]; tmp.st[0][1] = tc0[1];
+				tmp.st[1][0] = 0.0f;   tmp.st[1][1] = 0.0f;
+				*dst = tmp;
+			}
+#endif
+			return;
+		}
+	}
 
 	for ( i = begin; i < end; i++ ) {
 		VK_Stream_Pack( &c->verts[i], c->input, i, c->tc0, c->tc1, c->tcStride,
@@ -3267,6 +3369,10 @@ VkPipeline VK_Shade_Pipeline( const char *shader, unsigned stateBits, int family
 	   views after it once one of these has drawn (RB_BeginDrawingView, depth bit) */
 	if ( !( stateBits & VKS_DEPTHTEST_DISABLE ) && ( stateBits & VKS_DEPTHMASK_TRUE ) ) {
 		vk.depthWritten = qtrue;
+	}
+	vk.colorWritten = qtrue;
+	if ( s_shade.stencilTest ) {
+		vk.stencilWritten = qtrue;
 	}
 
 	/* the cache key names the modules, so it keys on the permutation bits alone */

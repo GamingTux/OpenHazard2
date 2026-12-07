@@ -27,7 +27,7 @@ static inline void JobPool_SplitWorkersRule( int coreCount, int isAndroid,
 											 int requested, int critical,
 											 int *outWorkers )
 {
-	int total, crit, share;
+	int share;
 
 	(void)isAndroid;
 
@@ -35,32 +35,29 @@ static inline void JobPool_SplitWorkersRule( int coreCount, int isAndroid,
 		return;
 	}
 
-	total = coreCount - 2;
-	if ( total < 0 ) {
-		total = 0;
+	/* Critical renderer pool (vkjob) runs parallel vertex/skinning/lighting/pack
+	   ranges inside the frame budget, while non-critical (cljob) only runs during
+	   cinematics/loads.  Reserve 2 cores for the main game thread + SMP backend
+	   producer (which also executes chunks itself) so a 4-core Pi 5 gets 2
+	   dedicated vkjob workers instead of oversubscribing all 4 cores with spinning
+	   threads, while 8/16-core desktops scale up to 6/14 workers. */
+	if ( coreCount <= 1 ) {
+		share = 0;
+	} else if ( critical ) {
+		share = coreCount - 2;
+		if ( share < 1 ) {
+			share = 1;
+		}
+	} else {
+		share = coreCount / 2;
+		if ( share < 1 ) {
+			share = 1;
+		}
 	}
-	if ( total > JOBPOOL_MAX_WORKERS ) {
-		total = JOBPOOL_MAX_WORKERS;
-	}
-
-	/* the renderer's pool takes the larger half so the walk's parallel ranges
-	   keep the cores they need; the client's pool takes the rest.  An even
-	   headroom halves exactly, so the renderer takes one more there: it is the
-	   pool the frame blocks on, and the client's loads run between frames.  On
-	   the smallest machines the two stay equal so a load is not starved. */
-	crit = total - total / 2;
-	if ( total >= 4 && ( total & 1 ) == 0 ) {
-		crit++;
-	}
-	if ( crit > total ) {
-		crit = total;
-	}
-
-	share = critical ? crit : ( total - crit );
 
 	if ( requested == 0 ) {
 		share = 0;
-	} else if ( requested > 0 && requested < share ) {
+	} else if ( requested > 0 ) {
 		share = requested;
 	}
 

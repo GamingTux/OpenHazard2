@@ -1160,7 +1160,7 @@ static void RB_CalcEnvironmentTexCoords2Range( void *vctx, int begin, int end ) 
 	const float	*v = c->xyz + 4 * begin;
 	const float	*normal = c->normal + 4 * begin;
 	float		*st = c->st + 2 * begin;
-	vec3_t		viewer, reflected, worldReflected;
+	vec3_t		viewer, reflected;
 	float		d;
 
 	for (i = begin; i < end; i++, v += 4, normal += 4, st += 2)
@@ -1178,15 +1178,8 @@ static void RB_CalcEnvironmentTexCoords2Range( void *vctx, int begin, int end ) 
 			reflected[2] = normal[2] * d + viewer[2];
 		}
 
-		worldReflected[0] = reflected[0] * c->axis[0][0];
-		worldReflected[2] = reflected[0] * c->axis[0][2];
-		worldReflected[0] = c->axis[1][0] * reflected[1] + worldReflected[0];
-		worldReflected[2] = c->axis[1][2] * reflected[1] + worldReflected[2];
-		worldReflected[0] = c->axis[2][0] * reflected[2] + worldReflected[0];
-		worldReflected[2] = c->axis[2][2] * reflected[2] + worldReflected[2];
-
-		st[0] = 0.5 + reflected[1] * 0.5;
-		st[1] = 0.5 - reflected[2] * 0.5;
+		st[0] = 0.5f + reflected[1] * 0.5f;
+		st[1] = 0.5f - reflected[2] * 0.5f;
 	}
 }
 
@@ -1614,27 +1607,24 @@ void RB_CalcAlphaFromDotView(unsigned char* colors, float alphaMin, float alphaM
 
 void RB_CalcAlphaFromOneMinusDotView(unsigned char* colors, float alphaMin, float alphaMax)
 {
-	int i;
+	int    i;
 	vec3_t viewInModel;
+	float  alphaRange = alphaMax - alphaMin;
 
-    for (i = 0; i < tess.numVertexes; i++, colors += 4) {
-        union {
-            float f;
-            int i;
-        } u;
+	VectorCopy(backEnd.refdef.viewaxis[0], viewInModel);
+	VectorNormalizeFast(viewInModel);
 
-		VectorCopy(backEnd.refdef.viewaxis[0], viewInModel);
-		VectorNormalizeFast(viewInModel);
+	for (i = 0; i < tess.numVertexes; i++, colors += 4) {
+		float d   = fabsf(DotProduct(viewInModel, tess.normal[i]));
+		float f   = (alphaRange * (1.0f - d) + alphaMin) * 255.0f;
+		int   val = (int)f;
 
-        u.f = DotProduct(viewInModel, tess.normal[i]);
-        u.f = fabs(u.f);
-		u.f = 1.0 - u.f;
-
-        u.f = ((alphaMax - alphaMin) * u.f + alphaMin) * 255.0;
-        u.f = u.f - (long double)(~((int)(u.f - 255.0) >> 31) & (int)(u.f - 255.0));
-
-        u.i &= ~(u.i >> 31);
-		colors[3] = u.i;
+		if (val < 0) {
+			val = 0;
+		} else if (val > 255) {
+			val = 255;
+		}
+		colors[3] = (unsigned char)val;
 	}
 }
 
