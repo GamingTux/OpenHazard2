@@ -801,8 +801,9 @@ void SV_Init (void)
 	Cvar_Get ("nextmap", "", CVAR_TEMP);
 
 	sv_allowDownload = Cvar_Get ("sv_allowdownload", "1", 0);
-	sv_master[0] = Cvar_Get ("sv_master1", "ef2master.activision.com", 0);
-	for (index = 1; index < MAX_MASTER_SERVERS; index++) {
+	sv_master[0] = Cvar_Get ("sv_master1", MASTER_SERVER_NAME, CVAR_ARCHIVE);
+	sv_master[1] = Cvar_Get ("sv_master2", MASTER_SERVER_FALLBACK, CVAR_ARCHIVE);
+	for (index = 2; index < MAX_MASTER_SERVERS; index++) {
 		sv_master[index] = Cvar_Get (va ("sv_master%d", index + 1), "", CVAR_ARCHIVE);
 	}
 

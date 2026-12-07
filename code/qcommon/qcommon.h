@@ -243,18 +243,21 @@ qboolean Netchan_Process( netchan_t *chan, msg_t *msg );
 
 #define	UPDATE_SERVER_NAME	"updatemoh.2015.com"
 #ifndef MASTER_SERVER_NAME
-#define MASTER_SERVER_NAME	"master.2015.com"
+#define MASTER_SERVER_NAME	"master.hazardmodding.com"
+#endif
+#ifndef MASTER_SERVER_FALLBACK
+#define MASTER_SERVER_FALLBACK	"ef2master.sfu-server.de"
 #endif
 #ifndef AUTHORIZE_SERVER_NAME
 #define	AUTHORIZE_SERVER_NAME	"ef2auth.activision.com"
 #endif
 
-#define	PORT_MASTER			27950
+#define	PORT_MASTER			29250
 #define	PORT_UPDATE			27951
 #ifndef PORT_AUTHORIZE
 #define	PORT_AUTHORIZE		29252
 #endif
-#define	PORT_SERVER			12203
+#define	PORT_SERVER			29253
 /* NET_OpenIP binds the first free port of PORT_SERVER..PORT_SERVER+NUM_SERVER_PORTS-1,
    so this is one number for the bind window, the LAN scan window (CL_LocalServers_f)
    and the direct-connect probe window (CL_Connect_f).  Four was narrower than the

@@ -1397,11 +1397,14 @@ void CL_ServersResponsePacket( const netadr_t* from, msg_t *msg ) {
 	for (i = 0; i < numservers && cls.numglobalservers < MAX_GLOBAL_SERVERS; i++) {
 		serverInfo_t *server = &cls.globalServers[cls.numglobalservers];
 
+		Com_Memset( server, 0, sizeof( *server ) );
+		server->adr.type = NA_IP;
 		server->adr.ip[0] = ips[i][0];
 		server->adr.ip[1] = ips[i][1];
 		server->adr.ip[2] = ips[i][2];
 		server->adr.ip[3] = ips[i][3];
 		server->adr.port = BigShort( ports[i] );
+		server->ping = -1;
 
 		cls.numglobalservers++;
 	}
@@ -3283,16 +3286,24 @@ void CL_GlobalServers_f( void ) {
 	s_serverListNeedsRefresh = 1;
 
 	if ( master == 1 ) {
-		NET_StringToAdr( "master.quake3world.com", &to );
+		if ( !NET_StringToAdr( MASTER_SERVER_FALLBACK, &to ) ) {
+			Com_Printf( "Couldn't resolve master server \"%s\"\n", MASTER_SERVER_FALLBACK );
+			return;
+		}
 	} else {
-		NET_StringToAdr( "ef2master.activision.com", &to );
+		if ( !NET_StringToAdr( MASTER_SERVER_NAME, &to )
+			&& !NET_StringToAdr( MASTER_SERVER_FALLBACK, &to ) ) {
+			Com_Printf( "Couldn't resolve master servers (\"%s\", \"%s\")\n",
+				MASTER_SERVER_NAME, MASTER_SERVER_FALLBACK );
+			return;
+		}
 	}
 
 	to.type = NA_IP;
 	to.port = BigShort( PORT_MASTER );
 
 	protocol = Cmd_Argv( 2 );
-	sprintf( command, "getservers %s", protocol );
+	Com_sprintf( command, sizeof( command ), "getservers %s", protocol );
 
 	for ( i = 3; i < count; i++ ) {
 		Q_strcat( command, sizeof( command ), " " );
@@ -3303,7 +3314,7 @@ void CL_GlobalServers_f( void ) {
 		Q_strcat( command, sizeof( command ), " demo" );
 	}
 
-	NET_OutOfBandPrint( NS_SERVER, to, "%s", command );
+	NET_OutOfBandPrint( NS_CLIENT, to, "%s", command );
 }
 
 

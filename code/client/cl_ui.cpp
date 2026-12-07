@@ -4436,7 +4436,7 @@ void ArenaController::copyTempCvars(void)
     str password;
     int i;
 
-    Cvar_Set("botenable", "1");                                              
+    Cvar_Set("bot_enable", "1");                                             
     Cvar_Set("sv_hostname", ac_temp_sv_hostname->string);                    
     Cvar_Set("sv_maxspeed", ac_temp_sv_maxspeed->string);                    
     Cvar_Set2("sv_maxclients", ac_temp_sv_maxclients->string, qfalse);       
@@ -5587,10 +5587,10 @@ static void UI_GetNewServerList_f(void)
         Cbuf_ExecuteText(EXEC_NOW, "globalwidgetcommand dm_refreshstatus title \"Retrieving list of servers...\"");
 
         if (cl_showemptyservers->integer == 1) {
-            sKeywords += " full"; 
+            sKeywords += " empty";
         }
         if (cl_showfullservers->integer == 1) {
-            sKeywords += " empty"; 
+            sKeywords += " full";
         }
 
         sCommand = "globalservers "; 
