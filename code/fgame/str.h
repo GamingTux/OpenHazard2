@@ -39,7 +39,7 @@
 
 #define STRING_PREALLOC_SIZE 16
 
-#ifndef __declspec
+#if !defined(_MSC_VER) && !defined(__MINGW32__) && !defined(__declspec)
 #define __declspec(x)
 #endif
 
