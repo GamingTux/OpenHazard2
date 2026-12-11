@@ -205,7 +205,7 @@ def _gen_one(job: tuple):
 
 def main():
     ap = argparse.ArgumentParser(description="OpenHazard2 Stage 4 _nh Hardware-ASTC Normal Map Generator")
-    ap.add_argument("--hd-pk3", type=Path, default=DEFAULT_BASE_DIR / "zzz_openhazard2_hd_all.pk3")
+    ap.add_argument("--hd-pk3", type=Path, default=Path.home() / ".cache/openhazard2-upscale/zzz_openhazard2_hd_all.pk3")
     ap.add_argument("--out-pk3", type=Path, default=DEFAULT_BASE_DIR / "zzz_openhazard2_hd_all_normals.pk3")
     ap.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR)
     ap.add_argument("--norm-so", type=Path, default=DEFAULT_NORM_SO)

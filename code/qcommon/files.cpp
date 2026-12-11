@@ -1877,6 +1877,12 @@ static pack_t *FS_LoadZipFile( const char *zipfile, const char *basename )
 		unzGoToNextFile(uf);
 	}
 
+	if ( (uLong)i < gi.number_entry ) {
+		Com_Printf( "WARNING: %s truncated at %d/%lu entries (ZIP64 / >2 GiB archive not supported; split below 2 GiB)\n",
+					zipfile, i, (unsigned long)gi.number_entry );
+	}
+	pack->numfiles = i;
+
 	pack->numCrcWords = fs_numHeaderLongs;
 	FS_PakSetChecksums( pack );
 
@@ -2029,6 +2035,9 @@ char **FS_ListFilteredFiles( const char *path, const char *extension, const char
 					int		zpathLen, depth;
 
 					name = buildBuffer[i].name;
+					if ( !name ) {
+						continue;
+					}
 					
 					zpathLen = FS_ReturnPath(name, zpath, &depth);
 

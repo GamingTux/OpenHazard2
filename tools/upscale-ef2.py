@@ -146,7 +146,7 @@ def pack_pk3(items: list[dict], done_dir: Path, dims_lines: list[str], out_pk3: 
 def main():
     ap = argparse.ArgumentParser(description="OpenHazard2 Stage 1 ARMv8.2-FP16 Upscaler (upscayl-lite-4x)")
     ap.add_argument("--base-dir", type=Path, default=DEFAULT_BASE_DIR)
-    ap.add_argument("--out-pk3", type=Path, default=DEFAULT_BASE_DIR / "zzz_openhazard2_hd_all.pk3")
+    ap.add_argument("--out-pk3", type=Path, default=DEFAULT_CACHE_DIR / "zzz_openhazard2_hd_all.pk3")
     ap.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR)
     ap.add_argument("--bin", type=Path, default=DEFAULT_CPU_BIN)
     ap.add_argument("--models", type=Path, default=DEFAULT_MODELS)

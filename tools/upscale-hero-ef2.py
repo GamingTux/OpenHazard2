@@ -168,7 +168,7 @@ def pack_merged_pk3(all_items: list[dict], hero_done: Path, base_done: Path, dim
 def main():
     ap = argparse.ArgumentParser(description="OpenHazard2 Stage 2 Extended Hero Upgrade (remacri-4x)")
     ap.add_argument("--base-dir", type=Path, default=DEFAULT_BASE_DIR)
-    ap.add_argument("--out-pk3", type=Path, default=DEFAULT_BASE_DIR / "zzz_openhazard2_hd_all.pk3")
+    ap.add_argument("--out-pk3", type=Path, default=DEFAULT_BASE_CACHE / "zzz_openhazard2_hd_all.pk3")
     ap.add_argument("--base-cache", type=Path, default=DEFAULT_BASE_CACHE)
     ap.add_argument("--hero-cache", type=Path, default=DEFAULT_HERO_CACHE)
     ap.add_argument("--bin", type=Path, default=DEFAULT_CPU_BIN)

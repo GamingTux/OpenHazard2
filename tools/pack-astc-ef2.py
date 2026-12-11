@@ -208,7 +208,7 @@ def _encode_job(job: tuple) -> tuple:
 
 def main():
     ap = argparse.ArgumentParser(description="OpenHazard2 Stage 3 Hardware-ASTC (KTX1) Packer")
-    ap.add_argument("--hd-pk3", type=Path, default=DEFAULT_BASE_DIR / "zzz_openhazard2_hd_all.pk3")
+    ap.add_argument("--hd-pk3", type=Path, default=Path.home() / ".cache/openhazard2-upscale/zzz_openhazard2_hd_all.pk3")
     ap.add_argument("--out-pk3", type=Path, default=DEFAULT_BASE_DIR / "zzz_openhazard2_hd_all_astc.pk3")
     ap.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR)
     ap.add_argument("--helper-so", type=Path, default=DEFAULT_HELPER_SO)
